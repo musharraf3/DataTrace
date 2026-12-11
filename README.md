@@ -17,6 +17,8 @@ The same engine also handles retail revenue: in a Black Friday incident with 4,1
 
 Built for the **Meta Global AI Developer Hackathon 2026**, Indie Developer track, **Build for Your World** theme: healthcare claims analytics, where "is this cost trend real?" is asked every month.
 
+> **Personal project.** DataTrace is an independent personal project, built for the hackathon. It uses only public synthetic data (CMS DE-SynPUF) and generated retail data, and no data, code or systems from any employer. It is not affiliated with or endorsed by my employer, and the views and results here are my own.
+
 ![DataTrace verdict: real growth plus a reporting defect, with a verified fix and a leadership brief](docs/screenshots/verdict.png)
 
 ## Try it in 60 seconds (no API key needed)
