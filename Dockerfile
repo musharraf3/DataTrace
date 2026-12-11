@@ -7,6 +7,8 @@ COPY app.py ./
 COPY examples ./examples
 COPY results ./results
 COPY .streamlit/config.toml ./.streamlit/config.toml
+RUN useradd --create-home --shell /usr/sbin/nologin datatrace
+USER datatrace
 ENV DATATRACE_PUBLIC_DEMO=1
 EXPOSE 8501
 HEALTHCHECK --interval=30s --timeout=5s CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8501/_stcore/health', timeout=3)"
