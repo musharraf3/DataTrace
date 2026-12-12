@@ -17,6 +17,8 @@ The same engine also handles retail revenue: in a Black Friday incident with 4,1
 
 Built for the **Meta Global AI Developer Hackathon 2026**, Indie Developer track, **Build for Your World** theme: healthcare claims analytics, where "is this cost trend real?" is asked every month.
 
+> **Hackathon project.** The benchmark examples in this repository use the public CMS DE-SynPUF synthetic claims dataset and generated retail data. The published results are from these benchmark examples, not from a production deployment.
+
 ![DataTrace verdict: real growth plus a reporting defect, with a verified fix and a leadership brief](docs/screenshots/verdict.png)
 
 ## Try it in 60 seconds (no API key needed)
