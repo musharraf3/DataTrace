@@ -18,6 +18,8 @@ jobs:
       - run: python -m pytest -q
         env:
           DATATRACE_SKIP_DOTENV: "1"
+      - run: python scripts/scoring_eval.py
+      - run: git diff --exit-code results/scoring_eval.md
       - run: python -m datatrace.evaluate --mode offline
       - run: python -m datatrace.evaluate --mode offline --split stress --output artifacts/stress-evaluation.json
       - run: python -m datatrace.evaluate --mode offline --split realistic --output artifacts/realistic-evaluation.json
