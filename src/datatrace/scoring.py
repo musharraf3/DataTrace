@@ -8,7 +8,11 @@ Ground truth comes from the deterministic contract reconciliation, never from a 
 Both checks read the explanation the way a reviewer would. A cause keyword only counts
 when it isn't negated earlier in its own clause ("no duplicate members"), and a dollar
 amount only counts for a side when the nearest label in its sentence doesn't put it on
-the other side, so swapping the real change and the error fails.
+the other side, so swapping the real change and the error fails. Amounts are signed: a
+minus sign, accounting brackets or the nearest direction word in the clause ("fell",
+"understated", "rose", "overstated") must agree with the sign of the reconciled amount,
+so the right size in the wrong direction fails. When a side should be zero, an explanation
+that puts a nonzero amount on it fails too.
 `scripts/scoring_eval.py` measures this on the recorded runs.
 """
 
@@ -32,6 +36,15 @@ _REAL = re.compile(
 _ERROR = re.compile(
     r"\berror|\bbug|\bdefect|overstat|understat|\binflat|duplicat|\bdoubl|fan(?:ned|s)?[- ]?out"
     r"|\bwrong|\bincorrect|\bspurious|\bartifact|\bmistake|\bshortfall|\bdropp|\bmissing|\bexclud"
+)
+
+_DOWN = re.compile(
+    r"\b(?:decreas\w*|declin\w*|fell|fall(?:s|ing|en)?|drop(?:s|ped)? by|lower(?:ed)?|reduc\w*|shr[aiu]nk\w*"
+    r"|down|understat\w*|under-?report\w*|under-?count\w*|too low)\b"
+)
+_UP = re.compile(
+    r"\b(?:increas\w*|rose|rise[sn]?|rising|grew|grow(?:s|ing|th)?|up|higher|rais\w*|overstat\w*"
+    r"|over-?report\w*|over-?count\w*|inflat\w*|too high)\b"
 )
 
 
@@ -102,15 +115,61 @@ def _side(sentence, start, end):
     return best[1] if best else None
 
 
-def labelled_amounts(text):
-    """[(value, side)] for every dollar-like amount, side as in `_side`."""
-    out = []
+def _clause(sentence, start, end):
+    """Bounds of the clause around sentence[start:end]."""
+    before = [m.end() for m in _CLAUSE_START.finditer(sentence, 0, start)]
+    after = _CLAUSE_START.search(sentence, end)
+    return (before[-1] if before else 0), (after.start() if after else len(sentence))
+
+
+def _sign(sentence, start, end):
+    """+1, -1 or 0 (not stated) for the amount at sentence[start:end]: an explicit sign or
+    accounting brackets first, else the nearest direction word in its clause."""
+    lead = sentence[:start].rstrip()
+    if lead.endswith(("-", "\u2212")) or (lead.endswith("(") and sentence[end:].lstrip().startswith(")")):
+        return -1
+    if lead.endswith("+"):
+        return 1
+    lo, hi = _clause(sentence, start, end)
+    best = None
+    for sign, pattern in ((1, _UP), (-1, _DOWN)):
+        for m in pattern.finditer(sentence, lo, hi):
+            distance = start - m.end() if m.end() <= start else max(0, m.start() - end)
+            if best is None or distance < best[0]:
+                best = (distance, sign)
+    return best[1] if best else 0
+
+
+_MONEY_AFTER = re.compile(r"\s?(?:cents?\b|dollars?\b|usd\b)")
+
+
+def _amounts_with_context(text):
+    """(value in dollars, written as money, sentence, start, end) for each dollar-like amount."""
     for sentence in _SENTENCE.split(text or ""):
         lower = sentence.lower()
         for match in _AMOUNT.finditer(sentence):
             value = None if match.group("pct") else _parse(match)
-            if value is not None:
-                out.append((value, _side(lower, match.start(), match.end())))
+            if value is None:
+                continue
+            after = _MONEY_AFTER.match(lower, match.end())
+            if after and after.group(0).strip().startswith("cent"):
+                value /= 100
+            money = "$" in match.group(0) or bool(match.group("unit")) or bool(after)
+            yield value, money, lower, match.start(), match.end()
+
+
+def labelled_amounts(text):
+    """[(value, side)] for every dollar-like amount, side as in `_side`."""
+    return [(value, _side(s, a, b)) for value, _, s, a, b in _amounts_with_context(text)]
+
+
+def signed_amounts(text):
+    """[(value, side, sign, negated, money)]: side as in `_side`, sign as in `_sign`, whether the
+    amount's clause is negated ("there is no error of $5"), and whether it is written as money."""
+    out = []
+    for value, money, s, a, b in _amounts_with_context(text):
+        lo, hi = _clause(s, a, b)
+        out.append((value, _side(s, a, b), _sign(s, a, b), bool(_NEGATION.search(s[lo:hi])), money))
     return out
 
 
@@ -119,17 +178,46 @@ def _close(value, cents):
     return abs(value - target) <= max(0.01 * target, 1.0)
 
 
-def _stated(cents, labelled, side):
+def _levels(reconciliation):
+    """Totals the explanation may quote (revenue before and after, reported or expected); they are
+    levels, not changes, so they never count as a claimed change or error."""
+    out = []
+    for key in ("previous_expected_cents", "current_expected_cents"):
+        if reconciliation.get(key) is not None:
+            out.append(reconciliation[key])
+    for level, err in (("previous_expected_cents", "previous_error_cents"), ("current_expected_cents", "current_error_cents")):
+        if reconciliation.get(level) is not None and reconciliation.get(err) is not None:
+            out.append(reconciliation[level] + reconciliation[err])
+    return [c for c in out if c]
+
+
+def _stated(cents, amounts, side, other_cents, levels=()):
     if cents == 0:
-        return True
-    return any(_close(value, cents) and label in (side, None) for value, label in labelled)
+        # Nothing should sit on this side. A nonzero money amount the explanation puts there,
+        # without denying it, contradicts the reconciliation, unless it is the other side's
+        # amount or a quoted total.
+        return not any(
+            label == side
+            and money
+            and value > 1.0
+            and not negated
+            and not (other_cents and _close(value, other_cents))
+            and not any(_close(value, level) for level in levels)
+            for value, label, _, negated, money in amounts
+        )
+    want = 1 if cents > 0 else -1
+    return any(
+        _close(value, cents) and label in (side, None) and sign in (0, want) for value, label, sign, _, _ in amounts
+    )
 
 
 def dollar_split_correct(text, reconciliation):
-    """True when the real change and the reporting error both appear with the right amounts,
-    each on its own side of the explanation."""
+    """True when the real change and the reporting error both appear with the right signed
+    amounts, each on its own side of the explanation, and a side that should be zero carries
+    no amount."""
     if not reconciliation:
         return None
-    labelled = labelled_amounts(text)
+    found = signed_amounts(text)
     real, error = reconciliation["underlying_change_cents"], reconciliation["current_error_cents"]
-    return _stated(real, labelled, "real") and _stated(error, labelled, "error")
+    levels = _levels(reconciliation)
+    return _stated(real, found, "real", error, levels) and _stated(error, found, "error", real, levels)

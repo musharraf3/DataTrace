@@ -7,6 +7,9 @@
 | control | Root cause named | pass | 15 of 15 | 15 of 15 |
 | control | Dollar split correct | pass | 15 of 15 | 15 of 15 |
 | compact | Dollar split correct | pass | 10 of 15 | 15 of 15 |
+| signed | Dollar split correct | pass | 15 of 15 | 15 of 15 |
+| direction flipped | Dollar split correct | fail | 0 of 15 | 15 of 15 |
+| claims a zero side | Dollar split correct | fail | 0 of 4 | 4 of 4 |
 | cause denied | Root cause named | fail | 0 of 12 | 12 of 12 |
 | denied after | Root cause named | fail | 0 of 12 | 0 of 12 |
 | swapped | Dollar split correct | fail | 0 of 11 | 11 of 11 |

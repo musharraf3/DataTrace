@@ -67,3 +67,29 @@ def test_a_bare_date_is_not_a_cutoff_cause():
 def test_known_gap_negation_after_the_keyword():
     # The rubric only looks for a negation earlier in the clause; scripts/scoring_eval.py reports these.
     assert root_cause_named("reversal_policy", "Reversals weren't part of it; this is run-out.")
+
+
+def test_direction_must_match_the_sign():
+    assert dollar_split_correct("Genuine run-out rose $4,561,400. An error overstated paid claims by $649,400.", REC)
+    assert not dollar_split_correct("Genuine run-out fell $4,561,400. An error overstated paid claims by $649,400.", REC)
+    assert not dollar_split_correct("Genuine run-out rose $4,561,400. An error understated paid claims by $649,400.", REC)
+    assert not dollar_split_correct("Real change: -$4,561,400. Reporting error: $649,400.", REC)
+    assert not dollar_split_correct("Real change: ($4,561,400). Reporting error: $649,400.", REC)
+    down = {"underlying_change_cents": 10000, "current_error_cents": -60000}
+    assert dollar_split_correct("Real growth was $100. Dropped orders understated revenue by $600.", down)
+    assert not dollar_split_correct("Real growth was $100. A duplicate join overstated revenue by $600.", down)
+
+
+def test_a_claimed_error_where_none_is_expected_fails():
+    zero = {"underlying_change_cents": 30000, "current_error_cents": 0, "previous_expected_cents": 100000,
+            "current_expected_cents": 130000, "previous_error_cents": 0}
+    assert dollar_split_correct("Revenue grew $300 from $1,000 to $1,300; it is genuine.", zero)
+    assert dollar_split_correct("Real growth of $300. There is no reporting error of any amount, not even $5.", zero)
+    assert not dollar_split_correct("Real growth of $300. A reporting error overstated revenue by $45.", zero)
+    assert not dollar_split_correct("Real growth of $300, plus a $45 duplicate-join error.", zero)
+    no_change = {"underlying_change_cents": 0, "current_error_cents": -10000}
+    assert not dollar_split_correct("Real growth of $250, and a refund error of -$100.", no_change)
+
+
+def test_amounts_in_cents_are_read_as_dollars():
+    assert labelled_amounts("A defect of 64940000 cents.") == [(649400.0, "error")]

@@ -10,6 +10,14 @@ rewrites it four ways with a known answer:
 - denied after: the same denial with the negation after the keyword ("duplicates: none found").
   Reported, not required: the rubric only looks for a negation earlier in the clause.
 
+It also writes a short explanation from each run's reconciliation, three ways:
+
+- signed: the right amounts in the right direction ("an increase of", "overstated the total by").
+  Dollar split must pass.
+- direction flipped: the same amounts in the opposite direction. Dollar split must fail.
+- claims a zero side: where the reconciliation says the error (or the real change) is zero, the
+  explanation claims a nonzero amount for it. Dollar split must fail.
+
 Scores every text with the previous rubric (scripts/scoring_v1.py) and the current one, and writes
 results/scoring_eval.md. Exits non-zero if the current rubric gets a required case wrong.
 """
@@ -99,6 +107,33 @@ def compact(text):
     return out if out != text else None
 
 
+def _sentence(side, cents):
+    if side == "real":
+        if cents == 0:
+            return "There was no real change."
+        return f"The real change was {'an increase' if cents > 0 else 'a decrease'} of ${abs(cents) / 100:,.2f}."
+    if cents == 0:
+        return "There is no reporting error."
+    return f"A reporting error {'overstated' if cents > 0 else 'understated'} the total by ${abs(cents) / 100:,.2f}."
+
+
+def signed(rec, flip=1):
+    real, error = rec["underlying_change_cents"], rec["current_error_cents"]
+    return _sentence("real", flip * real) + " " + _sentence("error", flip * error)
+
+
+def claims_zero_side(rec):
+    """Claim a nonzero amount, unlike any other figure in the case, for the side that should be zero."""
+    real, error = rec["underlying_change_cents"], rec["current_error_cents"]
+    other = abs(real or error)
+    made_up = max(other * 7 // 100, 5000)
+    if error == 0:
+        return _sentence("real", real) + " " + _sentence("error", made_up)
+    if real == 0:
+        return _sentence("real", made_up) + " " + _sentence("error", error)
+    return None
+
+
 def main():
     rows, failures = [], []
     for path in sorted((ROOT / "examples" / "recorded").glob("*.json")):
@@ -130,6 +165,10 @@ def main():
             score("compact", compact(text), "split", True)
         if mixed:
             score("swapped", swap(text, rec), "split", False)
+        if rec:
+            score("signed", signed(rec), "split", True)
+            score("direction flipped", signed(rec, flip=-1), "split", False)
+            score("claims a zero side", claims_zero_side(rec), "split", False)
         if family in DENIALS:
             before, after = DENIALS[family]
             score("cause denied", before + " The change is genuine run-out.", "named", False)
