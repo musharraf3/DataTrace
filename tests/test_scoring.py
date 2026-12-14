@@ -91,5 +91,13 @@ def test_a_claimed_error_where_none_is_expected_fails():
     assert not dollar_split_correct("Real growth of $250, and a refund error of -$100.", no_change)
 
 
+def test_a_labelled_error_matching_the_real_change_still_fails():
+    decline = {"underlying_change_cents": -100000, "current_error_cents": 0}
+    claims_both = "Revenue fell $1,000; this is a real decline. Separately, a $1,000 reporting error overstated revenue."
+    assert not dollar_split_correct(claims_both, decline)
+    assert dollar_split_correct("Revenue fell $1,000, a real decline, not a reporting error.", decline)
+    assert dollar_split_correct("The $1,000 drop is real; the error check found nothing.", decline)
+
+
 def test_amounts_in_cents_are_read_as_dollars():
     assert labelled_amounts("A defect of 64940000 cents.") == [(649400.0, "error")]

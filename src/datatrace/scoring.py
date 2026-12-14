@@ -166,10 +166,18 @@ def labelled_amounts(text):
 def signed_amounts(text):
     """[(value, side, sign, negated, money)]: side as in `_side`, sign as in `_sign`, whether the
     amount's clause is negated ("there is no error of $5"), and whether it is written as money."""
+    return [amount[:5] for amount in _signed_with_clause_labels(text)]
+
+
+def _signed_with_clause_labels(text):
+    """As `signed_amounts`, plus the set of labels ('real', 'error') written in the amount's own
+    clause, which tells an explicit label apart from one borrowed from a neighbouring clause."""
     out = []
     for value, money, s, a, b in _amounts_with_context(text):
         lo, hi = _clause(s, a, b)
-        out.append((value, _side(s, a, b), _sign(s, a, b), bool(_NEGATION.search(s[lo:hi])), money))
+        clause = s[lo:hi]
+        labels = {side for side, pattern in (("real", _REAL), ("error", _ERROR)) if pattern.search(clause)}
+        out.append((value, _side(s, a, b), _sign(s, a, b), bool(_NEGATION.search(clause)), money, labels))
     return out
 
 
@@ -194,20 +202,23 @@ def _levels(reconciliation):
 def _stated(cents, amounts, side, other_cents, levels=()):
     if cents == 0:
         # Nothing should sit on this side. A nonzero money amount the explanation puts there,
-        # without denying it, contradicts the reconciliation, unless it is the other side's
-        # amount or a quoted total.
+        # without denying it, contradicts the reconciliation, unless it is a quoted total, or
+        # it is the other side's amount and only picked up this side's label from a
+        # neighbouring clause. An amount whose own clause labels it this side, and not the
+        # other, is an explicit claim and always counts.
+        other = "error" if side == "real" else "real"
         return not any(
             label == side
             and money
             and value > 1.0
             and not negated
-            and not (other_cents and _close(value, other_cents))
+            and not (other_cents and _close(value, other_cents) and (side not in labels or other in labels))
             and not any(_close(value, level) for level in levels)
-            for value, label, _, negated, money in amounts
+            for value, label, _, negated, money, labels in amounts
         )
     want = 1 if cents > 0 else -1
     return any(
-        _close(value, cents) and label in (side, None) and sign in (0, want) for value, label, sign, _, _ in amounts
+        _close(value, cents) and label in (side, None) and sign in (0, want) for value, label, sign, *_ in amounts
     )
 
 
@@ -217,7 +228,7 @@ def dollar_split_correct(text, reconciliation):
     no amount."""
     if not reconciliation:
         return None
-    found = signed_amounts(text)
+    found = _signed_with_clause_labels(text)
     real, error = reconciliation["underlying_change_cents"], reconciliation["current_error_cents"]
     levels = _levels(reconciliation)
     return _stated(real, found, "real", error, levels) and _stated(error, found, "error", real, levels)
