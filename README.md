@@ -126,6 +126,25 @@ We planted exactly one known error into each of 28 otherwise-correct agent diagn
 
 The first version caught only 19/28: the reviewer often *described* the planted error in its concerns but still returned "supported", because the schema asked for the verdict before the reasoning. The fix: concerns come first, each marked blocking or minor; the verdict is derived from blocking concerns in code; and two deterministic rules are always blocking (a fix that failed verification, and a genuine-change claim when the reconciliation shows an error).
 
+## Does the scoring rubric read answers right?
+
+"Root cause named" and "Dollar split correct" in the benchmark are scored by a rubric, not a model, so the rubric gets its own test. `python scripts/scoring_eval.py` takes the 15 recorded agent runs, keeps each explanation as written, and rewrites it with a known answer ([results/scoring_eval.md](results/scoring_eval.md)).
+
+| Rewrite | Should score | Previous rubric | Current rubric |
+| --- | --- | --- | --- |
+| As recorded | pass | 15 / 15 | 15 / 15 |
+| Real change and error amounts swapped | fail | 0 / 11 | **11 / 11** |
+| Amounts written as "$4.56 million" or "$115k" | pass | 10 / 15 | **15 / 15** |
+| Explanation says the cause did not happen | fail | 0 / 12 | **12 / 12** |
+| Same, with the negation after the keyword ("duplicates: none found") | fail | 0 / 12 | 0 / 12 |
+| Short explanation from each reconciliation, right amounts in the right direction | pass | 15 / 15 | 15 / 15 |
+| Same amounts in the opposite direction ("fell", "understated") | fail | 0 / 15 | **15 / 15** |
+| Claims a nonzero error, or real change, where the reconciliation says zero | fail | 0 / 4 | **4 / 4** |
+
+The previous rubric only checked that both amounts appeared somewhere, so an explanation that called the error genuine and the run-out an error scored as correct. It now reads the label nearest each amount in its sentence, ignores cause keywords negated earlier in their clause, reads "million" and "k", stops reading "4 kinds" as $4,000 and percentages as dollars, and no longer counts a bare date as naming a cutoff change. Amounts are signed: a minus sign, accounting brackets or the nearest direction word in the clause must agree with the reconciliation, so the right size in the wrong direction fails, and a side that should be zero fails if the explanation puts an undenied money amount on it (quoted revenue totals don't count). Negations after the keyword are still missed, as the fifth row shows.
+
+The benchmark table above was scored with the previous rubric. Its raw per-case reports are not in the repository, so it has not been rescored; the recorded runs score the same under both.
+
 ## What happens in an investigation
 
 1. **Intake.** Voice note, screenshot or message. Meta models draft the metric contract; the analyst confirms it.
