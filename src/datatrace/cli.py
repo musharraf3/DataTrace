@@ -1,9 +1,11 @@
 """Headless incident import, investigation and artifact export."""
 
 import argparse
+import hashlib
 import json
 from pathlib import Path
 
+from .audit import audit_report
 from .cases import make_case
 from .inputs import bundle_dict, load_bundle
 from .investigator import Investigation, offline_walkthrough
@@ -37,6 +39,9 @@ def main(argv=None):
     verify = commands.add_parser("verify", help="Independently check candidate SQL.")
     verify.add_argument("incident")
     verify.add_argument("sql_file")
+    audit = commands.add_parser("audit-report", help="Reproduce numerical evidence in an exported report without a model.")
+    audit.add_argument("incident")
+    audit.add_argument("report")
     args = parser.parse_args(argv)
     try:
         if args.command == "sample":
@@ -47,6 +52,20 @@ def main(argv=None):
             print(f"Created {destination}")
             return
         incident = load_bundle(Path(args.incident).read_bytes())
+        if args.command == "audit-report":
+            with Path(args.report).open("rb") as report_file:
+                raw = report_file.read(32 * 1024 * 1024 + 1)
+            if len(raw) > 32 * 1024 * 1024:
+                raise ValueError("Report JSON must be at most 32 MiB.")
+            try:
+                result = audit_report(incident, json.loads(raw))
+            except RecursionError:
+                raise ValueError("Report JSON nesting is too deep.") from None
+            result["report_sha256"] = hashlib.sha256(raw).hexdigest()
+            print(json.dumps(result, indent=2))
+            if not result["passed"]:
+                raise SystemExit(1)
+            return
         if args.command == "verify":
             session = Investigation(incident)
             try:

@@ -47,6 +47,32 @@ Add a key to `.env` and choose **Live Meta agent** to run it for real. Links nev
 
 ![How DataTrace works](docs/architecture.svg)
 
+## Independent report handoff (no model key)
+
+A reviewer can reproduce the numerical sections of an exported report without
+rerunning its model. For a self-contained synthetic retail incident:
+
+```sh
+python -m datatrace sample --output artifacts/review-incident.json
+python -m datatrace investigate artifacts/review-incident.json --output-dir artifacts/review
+python -m datatrace audit-report artifacts/review-incident.json artifacts/review/report.json
+```
+
+The audit matches the input fingerprint, contract, domain, four SQL/snapshot
+replays and contract reconciliation. It then independently verifies the
+published correction, or the current SQL if there is no correction, against the
+complete per-item/value multiset. It exits 0 only when these checks pass; a
+mismatch or failed SQL check exits 1, and malformed input exits 2. The audit
+prints machine-readable JSON with the exact reviewed file's SHA-256; a different
+app source hash is flagged but not itself a failure. For a completed live agent report, supply the exact finalized
+incident (including any clarified contract). Paused, ambiguous-contract and
+baseline runs cannot pass a complete audit.
+
+This is a numerical evidence handoff, not a cryptographic signature, an audit
+of every diagnostic query or model statement, proof of the source data's
+authenticity, or permission to publish a production correction. Keep both the
+report and incident in the same approved data boundary. Demo inputs are synthetic.
+
 ## Why it matters
 
 Finance, actuarial and analytics teams spend hours answering "is this number right?" before every cost or revenue review. Claims data makes it harder: late claims arrive for weeks (run-out), adjudication is pending, reversals net against paid, and eligibility files are rebuilt. A genuine trend and a data defect often land in the same month.
