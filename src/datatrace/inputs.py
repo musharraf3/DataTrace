@@ -63,7 +63,11 @@ def _integer(value, label, *, positive=False):
     return value
 
 
-def _validate_row(name, columns, row, seen):
+def _validate_row(name, columns, row, seen, d=None):
+    """Rows arrive in internal vocabulary; errors are worded in the domain's
+    own (claim_id, member_id, denied, reversal for healthcare), because that
+    is what the person who uploaded the file wrote."""
+    d = _domain(d)
     if isinstance(row, dict):
         if set(row) != set(columns):
             raise InputError(f"{name} columns must be {', '.join(columns)}.")
@@ -72,25 +76,28 @@ def _validate_row(name, columns, row, seen):
         raise InputError(f"Invalid row shape for {name}.")
     if name == "orders":
         oid, cid, day, status, kind, cents = row
-        _integer(oid, "order_id", positive=True)
-        _integer(cid, "customer_id", positive=True)
-        _integer(cents, "revenue_cents")
-        _date(day, "order_date")
+        _integer(oid, d.key, positive=True)
+        _integer(cid, d.member, positive=True)
+        _integer(cents, d.value)
+        _date(day, d.date)
         if oid in seen:
-            raise InputError(f"order_id {oid} appears more than once; source orders must be unique.")
+            raise InputError(f"{d.key} {oid} appears more than once; source {d.items} must be unique.")
         seen.add(oid)
-        if not isinstance(status, str) or status not in {"paid", "pending", "cancelled"}:
-            raise InputError(f"status must be paid, pending, or cancelled (got {str(status)[:20]!r}).")
+        statuses = ["paid", "pending", "cancelled"]
+        if not isinstance(status, str) or status not in statuses:
+            shown = ", ".join(d.status(x) for x in statuses[:-1]) + f", or {d.status(statuses[-1])}"
+            raise InputError(f"status must be {shown} (got {str(status)[:20]!r}).")
         if not isinstance(kind, str) or kind not in {"sale", "refund"}:
-            raise InputError(f"kind must be sale or refund (got {str(kind)[:20]!r}).")
+            raise InputError(f"kind must be {d.kind('sale')} or {d.kind('refund')} "
+                             f"(got {str(kind)[:20]!r}).")
     else:
-        _integer(row[0], "customer_id", positive=True)
+        _integer(row[0], d.member, positive=True)
         if not isinstance(row[1], str) or len(row[1]) > 80:
-            raise InputError("Region must be text of at most 80 characters.")
+            raise InputError(f"{d.attr.capitalize()} must be text of at most 80 characters.")
     return tuple(row)
 
 
-def validate_snapshot(snapshot):
+def validate_snapshot(snapshot, domain=None):
     if not isinstance(snapshot, dict) or set(snapshot) != {"orders", "customers"}:
         raise InputError("Each snapshot must contain orders and customers tables.")
     cleaned = {}
@@ -101,9 +108,11 @@ def validate_snapshot(snapshot):
         output, seen = [], set()
         for index, row in enumerate(rows, start=1):
             try:
-                output.append(_validate_row(name, columns, row, seen))
+                output.append(_validate_row(name, columns, row, seen, domain))
             except InputError as exc:
-                raise InputError(f"{name} row {index}: {exc}") from None
+                d = _domain(domain)
+                table = d.fact if name == "orders" else d.dim
+                raise InputError(f"{table} row {index}: {exc}") from None
         cleaned[name] = output
     return cleaned
 
@@ -114,7 +123,9 @@ def validate_incident(incident):
     incident.contract = validate_contract(incident.contract)
     if not isinstance(incident.snapshots, dict) or set(incident.snapshots) != {"previous", "current"}:
         raise InputError("Provide previous and current snapshots.")
-    incident.snapshots = {name: validate_snapshot(data) for name, data in incident.snapshots.items()}
+    domain = getattr(incident, "domain", "revenue")
+    incident.snapshots = {name: validate_snapshot(data, domain)
+                          for name, data in incident.snapshots.items()}
     for sql in [incident.previous_sql, incident.current_sql]:
         if not isinstance(sql, str) or not 1 <= len(sql.strip()) <= 10000:
             raise InputError("Each metric SQL must contain 1–10,000 characters.")
@@ -173,24 +184,40 @@ def load_csv(raw, table, domain=None):
             raise InputError(f"CSV header must be {','.join(columns)}.")
         rows = []
         integer_columns = {d.key, d.member, d.value}
-        for line, row in enumerate(reader, start=2):
+        for row in reader:
+            line = reader.line_num
             if len(rows) >= MAX_ROWS:
                 raise InputError(f"CSV has more than {MAX_ROWS:,} rows.")
             if None in row or any(value is None for value in row.values()):
                 raise InputError(f"CSV line {line}: expected {len(columns)} comma-separated values.")
-            try:
-                parsed = {key: int(value) if key in integer_columns else value for key, value in row.items()}
-            except ValueError:
-                bad = next(k for k in integer_columns if k in row and not str(row[k]).lstrip("-").isdigit())
-                raise InputError(f"CSV line {line}: {bad} must be a whole number (got {str(row[bad])[:20]!r}).") from None
+            parsed = {}
+            for key, value in row.items():
+                try:
+                    parsed[key] = int(value) if key in integer_columns else value
+                except ValueError:
+                    # int() and str.isdigit() do not accept the same Unicode characters.
+                    # Point at the column that actually failed instead of guessing.
+                    raise InputError(f"CSV line {line}: {key} must be a whole number (got {str(value)[:20]!r}).") from None
             mapped = {name: parsed[shown] for name, shown in zip(internal, columns)}
             if table == "orders":
-                mapped["status"] = d.internal_status(mapped["status"])
-                mapped["kind"] = d.internal_kind(mapped["kind"])
+                # Accept only the domain's own words. A claims file that says
+                # "cancelled" or "sale" used to pass silently as the retail
+                # value; now it is reported against the claims vocabulary.
+                status, kind = mapped["status"], mapped["kind"]
+                statuses, kinds = list(d.status_map.values()), list(d.kind_map.values())
+                if status not in statuses:
+                    raise InputError(f"CSV line {line}: status must be "
+                                     f"{', '.join(statuses[:-1])}, or {statuses[-1]} "
+                                     f"(got {str(status)[:20]!r}).")
+                if kind not in kinds:
+                    raise InputError(f"CSV line {line}: kind must be {' or '.join(kinds)} "
+                                     f"(got {str(kind)[:20]!r}).")
+                mapped["status"] = d.internal_status(status)
+                mapped["kind"] = d.internal_kind(kind)
             rows.append(mapped)
         snapshot = {"orders": rows if table == "orders" else [],
                     "customers": rows if table == "customers" else []}
-        return validate_snapshot(snapshot)[table]
+        return validate_snapshot(snapshot, d)[table]
     except InputError:
         raise
     except (UnicodeError, ValueError, csv.Error):
