@@ -209,6 +209,23 @@ Upload an **Incident JSON** or **four CSV snapshots** (template ZIP in the sideb
 
 Up to 120,000 rows per table and 32 MiB per file. Metric SQL must return `order_id, revenue_cents` rows. The supported contract covers an inclusive start, exclusive end, one eligible status, and refund include/exclude/unknown. Unsupported grains are rejected rather than silently misverified.
 
+## Check your own warehouse (Snowflake)
+
+The investigation runs on snapshots in a SQLite sandbox. The question it answers belongs to a real warehouse, where the rows can't leave. `datatrace warehouse-check` writes a paste-and-run Snowflake worksheet that asks it in place:
+
+```bash
+datatrace warehouse-check incident.json \
+  --source claims=ANALYTICS.CLAIMS.INPATIENT \
+  --source eligibility=ANALYTICS.ELIG.SPANS \
+  --previous-at "2009-12-18 06:00" \
+  --report artifacts/investigation/report.json \
+  --output check.sql
+```
+
+It runs your current metric SQL unchanged (your tables are put in front of it as CTEs named like DataTrace's), builds the metric contract as SQL the same way DataTrace's verifier does, and compares the two per claim: total, row count, smallest and largest amount. The last two statements return one summary row (reported, expected, reporting error, affected claims, PASS or FAIL for the correction from the report) and the claims behind the error, largest first. `--previous-at` reads each table with **Time Travel** (`AT(TIMESTAMP => ...)`), so the underlying change, previous contract total against current, needs no saved copy of the table from before the rebuild. A source can be a `SELECT` that renames your columns to DataTrace's (`claim_id, member_id, service_date, status, kind, paid_cents`). It only creates temporary tables in your session. The incident JSON needs just `contract`, `current_sql` and `domain`, so no rows leave the warehouse.
+
+The same statements render for SQLite (`--dialect sqlite`), and `tests/test_warehouse.py` runs them on all 28 built-in incidents that have a settled contract (16 generated retail, 4 realistic retail, 8 CMS claims): every one reproduces DataTrace's own reconciliation exactly, including the flagship's $649,400 error across 69 claims and $4,561,400 of genuine run-out. The Snowflake rendering itself has not yet been run against a Snowflake account.
+
 ## Security and API-key safety
 
 - **Key handling.** Read from `.env` (git-ignored) or Streamlit secrets; sent only to `https://api.meta.ai/v1`, with redirects refused; never displayed, logged or exported.
@@ -253,6 +270,7 @@ src/datatrace/meta.py         Meta transport, agent loop, reviewer
 src/datatrace/intake.py       voice and screenshot intake
 src/datatrace/investigator.py replay, evidence, per-order verifier
 src/datatrace/runner.py       sandboxed SQLite
+src/datatrace/warehouse.py    Snowflake worksheet for the same check
 src/datatrace/scenarios.py    realistic Black Friday incidents
 src/datatrace/ui.py           Streamlit app
 src/datatrace/evaluate.py     benchmark harness
@@ -262,7 +280,7 @@ results/                      benchmark summary
 
 ## What's next
 
-- **Warehouse connectors.** Run the same bounded, read-only tools against DuckDB, Snowflake or BigQuery views instead of in-memory snapshots.
+- **Warehouse connectors.** `warehouse-check` already writes the verification for Snowflake; next is letting the agent's own bounded, read-only tools query DuckDB, Snowflake or BigQuery views instead of in-memory snapshots.
 - **More metric shapes.** Per-member-per-month rates, utilisation per 1,000, and ratios, with the verifier checking numerator and denominator multisets.
 - **Open-weight benchmark.** The adapter is ready; with partner credits, run the benchmark on Muse Spark Open or Muse Glimmer for teams whose data can't leave their infrastructure.
 - **Alerts in, briefs out.** Start investigations from a dashboard alert or Slack message and post the verified brief back.
@@ -270,4 +288,4 @@ results/                      benchmark summary
 
 ## Limits
 
-Synthetic data only: generated retail incidents, and CMS DE-SynPUF synthetic claims with simulated lag, reversals and defects. One SQL dialect (SQLite). Two domain profiles, both with a fact table and one dimension. Evidence references and independent checks do not verify every sentence a model writes; the reviewer flags unsupported details, and the UI shows open concerns. No multi-user authentication. MIT licensed. DE-SynPUF is a U.S. Government work in the public domain.
+Synthetic data only: generated retail incidents, and CMS DE-SynPUF synthetic claims with simulated lag, reversals and defects. The investigation runs in one SQL dialect (SQLite); the warehouse check also renders for Snowflake, untested on a live account. Two domain profiles, both with a fact table and one dimension. Evidence references and independent checks do not verify every sentence a model writes; the reviewer flags unsupported details, and the UI shows open concerns. No multi-user authentication. MIT licensed. DE-SynPUF is a U.S. Government work in the public domain.

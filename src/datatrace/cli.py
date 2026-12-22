@@ -37,6 +37,22 @@ def main(argv=None):
     verify = commands.add_parser("verify", help="Independently check candidate SQL.")
     verify.add_argument("incident")
     verify.add_argument("sql_file")
+    wh = commands.add_parser(
+        "warehouse-check",
+        help="Write a Snowflake worksheet that runs this check on your own tables.")
+    wh.add_argument("incident", help="Incident JSON: needs contract, current_sql and domain.")
+    wh.add_argument("--source", action="append", default=[], metavar="NAME=TABLE_OR_SELECT",
+                    help="Where each DataTrace table lives, e.g. claims=ANALYTICS.CLAIMS.INPATIENT. "
+                         "A SELECT can rename your columns to DataTrace's.")
+    wh.add_argument("--previous-at", metavar="TIMESTAMP",
+                    help="Read the previous snapshot with Snowflake Time Travel at this time.")
+    wh.add_argument("--previous-source", action="append", default=[], metavar="NAME=TABLE_OR_SELECT",
+                    help="Previous snapshot sources, instead of --previous-at.")
+    fix = wh.add_mutually_exclusive_group()
+    fix.add_argument("--report", help="A DataTrace report.json whose correction SQL to check too.")
+    fix.add_argument("--correction-sql", help="A file with correction SQL to check too.")
+    wh.add_argument("--dialect", choices=["snowflake", "sqlite"], default="snowflake")
+    wh.add_argument("--output", help="Write the worksheet here instead of printing it.")
     args = parser.parse_args(argv)
     try:
         if args.command == "sample":
@@ -45,6 +61,29 @@ def main(argv=None):
             incident = make_realistic_case(args.realistic) if args.realistic else make_case(args.family)
             destination.write_text(json.dumps(bundle_dict(incident), indent=2), encoding="utf-8")
             print(f"Created {destination}")
+            return
+        if args.command == "warehouse-check":
+            from .warehouse import parse_sources, render, time_travel
+            spec = json.loads(Path(args.incident).read_text(encoding="utf-8"))
+            sources = parse_sources(args.source)
+            previous = parse_sources(args.previous_source) or None
+            if args.previous_at:
+                if previous:
+                    parser.error("Use --previous-at or --previous-source, not both.")
+                previous = time_travel(sources, args.previous_at)
+            correction = None
+            if args.report:
+                correction = json.loads(Path(args.report).read_text(encoding="utf-8")).get("correction_sql")
+            elif args.correction_sql:
+                correction = Path(args.correction_sql).read_text(encoding="utf-8")
+            sql = render(spec, sources=sources, previous_sources=previous,
+                         correction_sql=correction, dialect=args.dialect)
+            if args.output:
+                Path(args.output).parent.mkdir(parents=True, exist_ok=True)
+                Path(args.output).write_text(sql, encoding="utf-8")
+                print(f"Wrote {args.output}")
+            else:
+                print(sql, end="")
             return
         incident = load_bundle(Path(args.incident).read_bytes())
         if args.command == "verify":
@@ -73,5 +112,5 @@ def main(argv=None):
         (destination / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
         (destination / "report.md").write_text(markdown_report(report), encoding="utf-8")
         print(json.dumps({"classification": report["classification"], "report_directory": str(destination)}, indent=2))
-    except (OSError, ValueError, MetaAPIError) as exc:
+    except (OSError, ValueError, KeyError, MetaAPIError) as exc:
         parser.exit(2, f"DataTrace: {exc}\n")
