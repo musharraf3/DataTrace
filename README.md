@@ -207,7 +207,7 @@ Upload an **Incident JSON** or **four CSV snapshots** (template ZIP in the sideb
 | claims (healthcare domain) | `claim_id,member_id,service_date,status,kind,paid_cents` with status paid, pending or denied and kind claim or reversal |
 | eligibility (healthcare domain) | `member_id,plan` |
 
-Up to 120,000 rows per table and 32 MiB per file. Metric SQL must return `order_id, revenue_cents` rows. The supported contract covers an inclusive start, exclusive end, one eligible status, and refund include/exclude/unknown. Unsupported grains are rejected rather than silently misverified.
+Each file must use its own domain's words: a claims file says `denied` and `reversal`, and errors name the claims column and line ("line 3: status must be paid, pending, or denied"). Up to 120,000 rows per table and 32 MiB per file. Metric SQL must return `order_id, revenue_cents` rows. The supported contract covers an inclusive start, exclusive end, one eligible status, and refund include/exclude/unknown. Unsupported grains are rejected rather than silently misverified.
 
 ## Security and API-key safety
 

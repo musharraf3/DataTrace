@@ -11,7 +11,7 @@ HEADER = b"order_id,customer_id,order_date,status,kind,revenue_cents\n"
 
 @pytest.mark.parametrize("body, message", [
     (b"1,1,2026-11-01,paid,sale,1.5\n", "line 2: revenue_cents must be a whole number"),
-    (b"1,1,2026-11-01,PAID,sale,1\n", "row 1: status must be paid"),
+    (b"1,1,2026-11-01,PAID,sale,1\n", "line 2: status must be paid"),
     (b"1,1,2026-11-01,paid,sale,1,extra\n", "line 2: expected 6"),
     (b"1,1,2026-11-01,paid,sale,1\n1,2,2026-11-02,paid,sale,3\n", "row 2: order_id 1 appears more than once"),
 ])
