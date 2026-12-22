@@ -184,16 +184,20 @@ def load_csv(raw, table, domain=None):
             raise InputError(f"CSV header must be {','.join(columns)}.")
         rows = []
         integer_columns = {d.key, d.member, d.value}
-        for line, row in enumerate(reader, start=2):
+        for row in reader:
+            line = reader.line_num
             if len(rows) >= MAX_ROWS:
                 raise InputError(f"CSV has more than {MAX_ROWS:,} rows.")
             if None in row or any(value is None for value in row.values()):
                 raise InputError(f"CSV line {line}: expected {len(columns)} comma-separated values.")
-            try:
-                parsed = {key: int(value) if key in integer_columns else value for key, value in row.items()}
-            except ValueError:
-                bad = next(k for k in integer_columns if k in row and not str(row[k]).lstrip("-").isdigit())
-                raise InputError(f"CSV line {line}: {bad} must be a whole number (got {str(row[bad])[:20]!r}).") from None
+            parsed = {}
+            for key, value in row.items():
+                try:
+                    parsed[key] = int(value) if key in integer_columns else value
+                except ValueError:
+                    # int() and str.isdigit() do not accept the same Unicode characters.
+                    # Point at the column that actually failed instead of guessing.
+                    raise InputError(f"CSV line {line}: {key} must be a whole number (got {str(value)[:20]!r}).") from None
             mapped = {name: parsed[shown] for name, shown in zip(internal, columns)}
             if table == "orders":
                 # Accept only the domain's own words. A claims file that says

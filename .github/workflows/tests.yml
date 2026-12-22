@@ -25,3 +25,5 @@ jobs:
       - run: python -m datatrace.evaluate --mode offline --split realistic --output artifacts/realistic-evaluation.json
       - run: python -m datatrace sample --output artifacts/incident.json
       - run: python -m datatrace investigate artifacts/incident.json --output-dir artifacts/cli-report
+      - run: python -m datatrace warehouse-check artifacts/incident.json --source orders=ANALYTICS.SALES.ORDERS --source customers=ANALYTICS.SALES.CUSTOMERS --previous-at '2026-11-01 06:00' --report artifacts/cli-report/report.json --output artifacts/warehouse-check.sql
+      - run: python -m datatrace audit-report artifacts/incident.json artifacts/cli-report/report.json

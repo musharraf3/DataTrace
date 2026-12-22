@@ -58,3 +58,16 @@ def test_retail_errors_are_unchanged_in_meaning():
         validate_snapshot({"orders": [[5, 1, "2026-11-01", "paid", "sale", 1],
                                       [5, 1, "2026-11-01", "paid", "sale", 1]],
                            "customers": []})
+
+
+
+def test_unicode_noninteger_is_a_domain_input_error_not_a_crash():
+    row = "1,1,2009-11-02,paid,claim,²\n".encode()
+    with pytest.raises(InputError, match="CSV line 2: paid_cents must be a whole number"):
+        load_csv(CLAIMS + row, "orders", "healthcare")
+
+
+def test_csv_error_uses_physical_line_after_blank_row():
+    row = b"\n1,1,2009-11-02,paid,claim,not-an-integer\n"
+    with pytest.raises(InputError, match="CSV line 3: paid_cents must be a whole number"):
+        load_csv(CLAIMS + row, "orders", "healthcare")
