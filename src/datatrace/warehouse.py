@@ -21,7 +21,7 @@ patched over, and an invalid contract reference fails closed. It ends with
 one summary row:
 
   reported_cents, expected_cents, reporting_error_cents, affected_keys,
-  invalid-row counts, check_status (OK / INVALID REFERENCE), correction_check
+  invalid-row counts, check_status (OK / INVALID REFERENCE / INVALID REPORTED), correction_check
   (PASS / FAIL / INVALID REFERENCE / not given), and with a previous
   snapshot, previous_expected_cents and underlying_change_cents.
 
@@ -200,7 +200,8 @@ def render(incident: dict, *, sources: dict[str, str], correction_sql: str | Non
             f"{invalid('expected')} AS expected_invalid_rows"]
     if previous_sources:
         cols.append(f"{invalid('previous_expected')} AS previous_expected_invalid_rows")
-    cols.append(f"CASE WHEN {ref_bad} > 0 THEN 'INVALID REFERENCE' ELSE 'OK' END AS check_status")
+    cols.append(f"CASE WHEN {ref_bad} > 0 THEN 'INVALID REFERENCE' "
+                f"WHEN {invalid('reported')} > 0 THEN 'INVALID REPORTED' ELSE 'OK' END AS check_status")
     if correction_sql:
         cols.append(f"{invalid('correction')} AS correction_invalid_rows")
         cols.append(f"CASE WHEN {ref_bad} > 0 THEN 'INVALID REFERENCE'\n"
@@ -215,6 +216,7 @@ def render(incident: dict, *, sources: dict[str, str], correction_sql: str | Non
     out.append("-- One row: how much of the reported number is a reporting error. check_status")
     out.append("-- is INVALID REFERENCE when the contract rows themselves have a NULL key or a")
     out.append("-- NULL or fractional amount; then no correction can PASS.")
+    out.append("-- INVALID REPORTED means reported rows break the contract; totals may be incomplete.")
     out.append("SELECT\n  " + ",\n  ".join(cols) + ";\n")
     out.append(f"-- The {d.items} behind the error, largest first.")
     out.append(f"SELECT {k}, reported_cents, expected_cents, reported_rows, expected_rows, "

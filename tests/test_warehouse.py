@@ -232,6 +232,7 @@ def test_a_null_key_is_not_lost_in_the_comparison():
     assert summary[0]["reporting_error_cents"] == 500
     assert summary[0]["affected_keys"] == 1
     assert summary[0]["reported_invalid_rows"] == 1
+    assert summary[0]["check_status"] == "INVALID REPORTED"
     assert affected[0]["order_id"] is None and affected[0]["difference_cents"] == 500
 
 
@@ -276,3 +277,13 @@ def test_each_render_gets_its_own_temp_names():
     assert name(a) != name(b) and name(a).startswith("datatrace_")
     with pytest.raises(InputError):
         render(incident, sources=srcs, run_id="x; DROP TABLE y")
+
+
+def test_null_reported_amount_is_explicitly_invalid_even_if_correction_passes():
+    rows = [_paid(1, 100), _paid(2, 250)]
+    broken = "SELECT order_id, CASE WHEN order_id=1 THEN NULL ELSE revenue_cents END AS revenue_cents FROM orders"
+    good = "SELECT order_id, revenue_cents FROM orders"
+    _, _, (summary, _) = _tiny(broken, rows, correction_sql=good)
+    assert summary[0]["reported_invalid_rows"] == 1
+    assert summary[0]["check_status"] == "INVALID REPORTED"
+    assert summary[0]["correction_check"] == "PASS"
