@@ -127,7 +127,7 @@ def test_snowflake_rendering_uses_time_travel_and_temp_tables():
     incident = bundle_dict(INCIDENTS[-1])
     srcs = {"claims": "ANALYTICS.CLAIMS.INPATIENT", "eligibility": "ANALYTICS.ELIG.SPANS"}
     sql = render(incident, sources=srcs, previous_sources=time_travel(srcs, "2009-12-18 06:00"))
-    assert "CREATE OR REPLACE TEMPORARY TABLE datatrace_reported AS" in sql
+    assert "CREATE TEMPORARY TABLE datatrace_" in sql and "_reported AS" in sql
     assert "AT(TIMESTAMP => '2009-12-18 06:00'::TIMESTAMP_LTZ)" in sql
     assert "SELECT * FROM ANALYTICS.CLAIMS.INPATIENT\n" in sql
     assert "DROP TABLE" not in sql
@@ -176,5 +176,103 @@ def test_command_line_writes_the_worksheet(tmp_path):
           "--previous-at", "2009-12-18", "--correction-sql", str(tmp_path / "fix.sql"),
           "--output", str(out)])
     sql = out.read_text()
-    assert "datatrace_correction_by_key" in sql
+    assert "_correction_by_key" in sql
     assert "AT(TIMESTAMP => '2009-12-18'::TIMESTAMP_LTZ)" in sql
+
+
+# --- Review follow-up: exact multiplicities, NULLs, contract, namespace ----
+
+def _tiny(current_sql, rows, *, correction_sql=None, run_id="t1", extra_sql=""):
+    """A one-table revenue incident over hand-written rows, rendered and run."""
+    incident = bundle_dict(INCIDENTS[0])
+    incident = {**incident, "domain": "revenue", "current_sql": current_sql}
+    incident["contract"] = {**incident["contract"], "start": "2026-10-01",
+                            "end_exclusive": "2026-11-01", "status": "paid",
+                            "refund_policy": "include"}
+    con = sqlite3.connect(":memory:")
+    con.executescript("CREATE TABLE f (order_id, customer_id, order_date, status, kind, revenue_cents);"
+                      "CREATE TABLE c (customer_id, region);" + extra_sql)
+    con.executemany("INSERT INTO f VALUES (?,?,?,?,?,?)", rows)
+    script = render(incident, sources={"orders": "SELECT * FROM f", "customers": "SELECT * FROM c"},
+                    correction_sql=correction_sql, dialect="sqlite", run_id=run_id)
+    return con, script, _run(con, script)
+
+
+def _paid(order_id, cents):
+    return (order_id, 1, "2026-10-05", "paid", "sale", cents)
+
+
+def test_same_count_sum_min_max_but_different_amounts_is_affected():
+    # Expected 10, 40, 60, 90 for order 1; reported 10, 30, 70, 90. Count,
+    # sum, smallest and largest all agree; the multiset does not.
+    rows = [_paid(1, c) for c in (10, 40, 60, 90)]
+    sql = ("SELECT order_id, CASE revenue_cents WHEN 40 THEN 30 WHEN 60 THEN 70 "
+           "ELSE revenue_cents END AS revenue_cents FROM orders")
+    _, _, (summary, affected) = _tiny(sql, rows, correction_sql=sql)
+    assert summary[0]["reporting_error_cents"] == 0
+    assert summary[0]["affected_keys"] == 1
+    assert summary[0]["correction_check"] == "FAIL"
+    assert affected[0]["order_id"] == 1
+
+
+def test_duplicated_rows_must_match_in_number():
+    rows = [_paid(1, 50), _paid(1, 50), _paid(2, 70)]
+    sql = "SELECT DISTINCT order_id, revenue_cents FROM orders"   # loses one 50
+    _, _, (summary, affected) = _tiny(sql, rows)
+    assert summary[0]["reporting_error_cents"] == -50
+    assert summary[0]["affected_keys"] == 1
+    assert affected[0]["reported_rows"] == 1 and affected[0]["expected_rows"] == 2
+
+
+def test_a_null_key_is_not_lost_in_the_comparison():
+    rows = [_paid(1, 100)]
+    sql = ("SELECT order_id, revenue_cents FROM orders "
+           "UNION ALL SELECT NULL, 500")
+    _, _, (summary, affected) = _tiny(sql, rows)
+    assert summary[0]["reporting_error_cents"] == 500
+    assert summary[0]["affected_keys"] == 1
+    assert summary[0]["reported_invalid_rows"] == 1
+    assert affected[0]["order_id"] is None and affected[0]["difference_cents"] == 500
+
+
+def test_a_non_integer_correction_cannot_pass():
+    rows = [_paid(1, 100), _paid(2, 250)]
+    good = "SELECT order_id, revenue_cents FROM orders"
+    _, _, (summary, _) = _tiny(good, rows, correction_sql=good)
+    assert summary[0]["correction_check"] == "PASS"
+    real = "SELECT order_id, revenue_cents * 1.0 AS revenue_cents FROM orders"
+    _, _, (summary, _) = _tiny(good, rows, correction_sql=real)
+    assert summary[0]["correction_invalid_rows"] == 2
+    assert summary[0]["correction_check"] == "FAIL"
+
+
+def test_an_invalid_reference_fails_closed():
+    # A qualifying source row with no amount (or no id) makes the contract
+    # reference itself invalid: nothing can PASS against it.
+    for bad in (_paid(2, None), _paid(None, 250)):
+        rows = [_paid(1, 100), bad]
+        good = "SELECT order_id, revenue_cents FROM orders"
+        _, _, (summary, _) = _tiny(good, rows, correction_sql=good)
+        assert summary[0]["expected_invalid_rows"] == 1
+        assert summary[0]["check_status"] == "INVALID REFERENCE"
+        assert summary[0]["correction_check"] == "INVALID REFERENCE"
+
+
+def test_worksheet_never_drops_or_replaces_anything():
+    rows = [_paid(1, 100)]
+    keep = "CREATE TABLE datatrace_reported (x); INSERT INTO datatrace_reported VALUES (42);"
+    con, script, _ = _tiny("SELECT order_id, revenue_cents FROM orders", rows, extra_sql=keep)
+    code = "\n".join(ln for ln in script.splitlines() if not ln.startswith("--")).upper()
+    assert "DROP" not in code and "OR REPLACE" not in code
+    assert con.execute("SELECT x FROM main.datatrace_reported").fetchall() == [(42,)]
+    assert "CREATE TEMP TABLE temp.datatrace_t1_reported" in script
+
+
+def test_each_render_gets_its_own_temp_names():
+    incident = bundle_dict(INCIDENTS[-1])
+    srcs = {"claims": "ANALYTICS.CLAIMS.INPATIENT", "eligibility": "ANALYTICS.ELIG.SPANS"}
+    a, b = render(incident, sources=srcs), render(incident, sources=srcs)
+    name = lambda s: s.split("CREATE TEMPORARY TABLE ")[1].split()[0]  # noqa: E731
+    assert name(a) != name(b) and name(a).startswith("datatrace_")
+    with pytest.raises(InputError):
+        render(incident, sources=srcs, run_id="x; DROP TABLE y")

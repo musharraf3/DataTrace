@@ -11,13 +11,23 @@ paste-and-run Snowflake worksheet that asks the same question in place:
                                as DataTrace's independent verifier
   3. the proposed correction   optional, from a DataTrace report or a file
 
-It compares them per key (claim_id or order_id: sum, row count, smallest
-and largest amount), so a double-counted claim or a dropped one shows up
-even when totals happen to agree, and ends with one summary row:
+It compares them as exact multisets of (key, cents) pairs, the way
+DataTrace's own verifier does: a key (claim_id or order_id) differs when any
+of its amounts occurs a different number of times on the two sides. So a
+double-counted claim, a dropped one, or amounts moved between rows show up
+even when totals, counts, smallest and largest amounts agree. Rows with a
+NULL key or a NULL or fractional amount are counted as invalid rather than
+patched over, and an invalid contract reference fails closed. It ends with
+one summary row:
 
   reported_cents, expected_cents, reporting_error_cents, affected_keys,
-  correction_check (PASS / FAIL / not given), and with a previous snapshot,
-  previous_expected_cents and underlying_change_cents.
+  invalid-row counts, check_status (OK / INVALID REFERENCE), correction_check
+  (PASS / FAIL / INVALID REFERENCE / not given), and with a previous
+  snapshot, previous_expected_cents and underlying_change_cents.
+
+The worksheet is SQL for an analyst to read before running, not a sandbox:
+sources, current SQL and correction are pasted in as given. It creates only
+temporary tables with a per-render name and never drops or replaces one.
 
 A previous snapshot comes from Snowflake Time Travel: --previous-at reads
 each source table AT(TIMESTAMP => ...), so "the table before the rebuild" is
@@ -32,6 +42,7 @@ against a Snowflake account in this repository.
 from __future__ import annotations
 
 import re
+import secrets
 
 from .cases import canonical_sql
 from .domains import get
@@ -81,15 +92,33 @@ def _with_sources(sql: str, sources: dict[str, str]) -> str:
     return f"WITH {ctes}\n{body}"
 
 
+def _invalid(dialect: str, k: str, v: str) -> str:
+    """Rows that break the metric-query contract: a missing key, a missing
+    amount, or an amount that is not a whole number of cents. They are
+    counted, never patched over, because a NULL or a fraction would otherwise
+    compare equal to something it is not."""
+    if dialect == "sqlite":
+        return f"{k} IS NULL OR {v} IS NULL OR typeof({v}) <> 'integer'"
+    return f"{k} IS NULL OR {v} IS NULL OR {v} <> ROUND({v}, 0)"
+
+
 def render(incident: dict, *, sources: dict[str, str], correction_sql: str | None = None,
            previous_sources: dict[str, str] | None = None, dialect: str = "snowflake",
-           prefix: str = "datatrace_") -> str:
+           prefix: str = "datatrace_", run_id: str | None = None) -> str:
     """The worksheet as one SQL script. ``incident`` needs ``contract``,
-    ``current_sql`` and ``domain`` (an incident bundle or a smaller JSON)."""
+    ``current_sql`` and ``domain`` (an incident bundle or a smaller JSON).
+
+    The script is SQL for an analyst to read before running, not a sandbox:
+    the sources, current SQL and correction are pasted in as given. It only
+    creates temporary tables whose names carry ``run_id`` (random unless
+    given), and it never drops or replaces anything."""
     if dialect not in DIALECTS:
         raise InputError(f"Dialect must be one of {', '.join(DIALECTS)}.")
     if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,30}", prefix):
         raise InputError("Prefix must be a short SQL identifier.")
+    run_id = secrets.token_hex(4) if run_id is None else run_id
+    if not re.fullmatch(r"[a-z0-9]{1,16}", run_id):
+        raise InputError("Run id must be 1 to 16 lower-case letters or digits.")
     d = get(incident.get("domain"))
     contract = validate_contract(incident["contract"])
     if contract["refund_policy"] is None:
@@ -101,23 +130,25 @@ def render(incident: dict, *, sources: dict[str, str], correction_sql: str | Non
     current_sql = incident["current_sql"]
     reference_sql = canonical_sql(contract, d)
 
-    create = ("CREATE OR REPLACE TEMPORARY TABLE" if dialect == "snowflake"
-              else "CREATE TEMP TABLE")
+    # Temporary tables only, under names no existing object should have.
+    # SQLite qualifies them with the temp schema so nothing in main is ever
+    # touched; Snowflake has no OR REPLACE, so a clash fails instead of
+    # replacing a table.
+    create = "CREATE TEMPORARY TABLE" if dialect == "snowflake" else "CREATE TEMP TABLE"
+    schema = "temp." if dialect == "sqlite" else ""
     k, v = d.key, d.value
-    t = {name: f"{prefix}{name}" for name in
+    t = {name: f"{schema}{prefix}{run_id}_{name}" for name in
          ("reported", "expected", "correction", "previous_expected", "by_key", "correction_by_key")}
+    bad = _invalid(dialect, k, v)
 
     out = [f"-- DataTrace in-warehouse check: {contract['name']}",
-           f"-- Domain: {d.name}. Metric queries return {k}, {v} (integer cents).",
+           f"-- Domain: {d.name}. Metric queries return {k}, {v} (whole cents, no NULLs).",
            f"-- Contract: status {d.status(contract['status'])}, {d.date} in "
            f"[{contract['start']}, {contract['end_exclusive']}), "
            f"{d.reversal_noun} {'included' if contract['refund_policy'] == 'include' else 'excluded'}.",
-           "-- Read-only on your tables: it creates temporary tables in your session only.",
+           "-- Read this script before running it: the sources and SQL below are pasted in as given.",
+           f"-- It only creates temporary tables named {prefix}{run_id}_*; it drops and replaces nothing.",
            ""]
-    if dialect == "sqlite":
-        out = [ln for ln in out if not ln.startswith("-- Read-only")]
-        for name in t.values():
-            out.append(f"DROP TABLE IF EXISTS {name};")
 
     def table(name, sql, srcs):
         out.append(f"{create} {t[name]} AS\n{_with_sources(sql, srcs)};\n")
@@ -133,41 +164,57 @@ def render(incident: dict, *, sources: dict[str, str], correction_sql: str | Non
         table("previous_expected", reference_sql, previous_sources)
 
     def by_key(name, left, right):
+        # Exact (key, cents) multiplicities: every pair is counted on each
+        # side, and a key differs when any of its pairs occurs a different
+        # number of times. GROUP BY keeps a NULL key as its own group, so a
+        # row with no key shows up instead of vanishing in a join.
         out.append(
             f"{create} {t[name]} AS\n"
-            f"WITH l AS (SELECT {k} AS k, SUM({v}) AS cents, COUNT(*) AS n, MIN({v}) AS lo, "
-            f"MAX({v}) AS hi FROM {t[left]} GROUP BY {k}),\n"
-            f"r AS (SELECT {k} AS k, SUM({v}) AS cents, COUNT(*) AS n, MIN({v}) AS lo, "
-            f"MAX({v}) AS hi FROM {t[right]} GROUP BY {k}),\n"
-            f"keys AS (SELECT k FROM l UNION SELECT k FROM r)\n"
-            f"SELECT keys.k AS {k},\n"
-            f"  COALESCE(l.cents, 0) AS reported_cents, COALESCE(l.n, 0) AS reported_rows,\n"
-            f"  COALESCE(r.cents, 0) AS expected_cents, COALESCE(r.n, 0) AS expected_rows,\n"
-            f"  COALESCE(l.cents, 0) - COALESCE(r.cents, 0) AS difference_cents,\n"
-            f"  CASE WHEN COALESCE(l.cents, 0) <> COALESCE(r.cents, 0)\n"
-            f"         OR COALESCE(l.n, 0) <> COALESCE(r.n, 0)\n"
-            f"         OR COALESCE(l.lo, -1) <> COALESCE(r.lo, -1)\n"
-            f"         OR COALESCE(l.hi, -1) <> COALESCE(r.hi, -1) THEN 1 ELSE 0 END AS differs\n"
-            f"FROM keys LEFT JOIN l ON l.k = keys.k LEFT JOIN r ON r.k = keys.k;\n")
+            f"WITH pairs AS (\n"
+            f"  SELECT {k} AS k, {v} AS cents, 1 AS l, 0 AS r FROM {t[left]}\n"
+            f"  UNION ALL\n"
+            f"  SELECT {k}, {v}, 0, 1 FROM {t[right]}\n"
+            f"),\n"
+            f"counted AS (SELECT k, cents, SUM(l) AS l, SUM(r) AS r FROM pairs GROUP BY k, cents)\n"
+            f"SELECT k AS {k},\n"
+            f"  SUM(cents * l) AS reported_cents, SUM(l) AS reported_rows,\n"
+            f"  SUM(cents * r) AS expected_cents, SUM(r) AS expected_rows,\n"
+            f"  SUM(cents * l) - SUM(cents * r) AS difference_cents,\n"
+            f"  MAX(CASE WHEN l <> r THEN 1 ELSE 0 END) AS differs\n"
+            f"FROM counted GROUP BY k;\n")
 
     by_key("by_key", "reported", "expected")
     if correction_sql:
         by_key("correction_by_key", "correction", "expected")
 
     total = lambda name: f"(SELECT COALESCE(SUM({v}), 0) FROM {t[name]})"  # noqa: E731
+    invalid = lambda name: f"(SELECT COUNT(*) FROM {t[name]} WHERE {bad})"  # noqa: E731
+    ref_bad = invalid("expected")
+    if previous_sources:
+        ref_bad = f"({ref_bad} + {invalid('previous_expected')})"
     cols = [f"{total('reported')} AS reported_cents",
             f"{total('expected')} AS expected_cents",
             f"{total('reported')} - {total('expected')} AS reporting_error_cents",
-            f"(SELECT COUNT(*) FROM {t['by_key']} WHERE differs = 1) AS affected_keys"]
+            f"(SELECT COUNT(*) FROM {t['by_key']} WHERE differs = 1) AS affected_keys",
+            f"{invalid('reported')} AS reported_invalid_rows",
+            f"{invalid('expected')} AS expected_invalid_rows"]
+    if previous_sources:
+        cols.append(f"{invalid('previous_expected')} AS previous_expected_invalid_rows")
+    cols.append(f"CASE WHEN {ref_bad} > 0 THEN 'INVALID REFERENCE' ELSE 'OK' END AS check_status")
     if correction_sql:
-        cols.append(f"CASE WHEN (SELECT COUNT(*) FROM {t['correction_by_key']} WHERE differs = 1) = 0 "
+        cols.append(f"{invalid('correction')} AS correction_invalid_rows")
+        cols.append(f"CASE WHEN {ref_bad} > 0 THEN 'INVALID REFERENCE'\n"
+                    f"       WHEN {invalid('correction')} > 0 THEN 'FAIL'\n"
+                    f"       WHEN (SELECT COUNT(*) FROM {t['correction_by_key']} WHERE differs = 1) = 0 "
                     f"THEN 'PASS' ELSE 'FAIL' END AS correction_check")
     else:
         cols.append("'not given' AS correction_check")
     if previous_sources:
         cols.append(f"{total('previous_expected')} AS previous_expected_cents")
         cols.append(f"{total('expected')} - {total('previous_expected')} AS underlying_change_cents")
-    out.append("-- One row: how much of the reported number is a reporting error.")
+    out.append("-- One row: how much of the reported number is a reporting error. check_status")
+    out.append("-- is INVALID REFERENCE when the contract rows themselves have a NULL key or a")
+    out.append("-- NULL or fractional amount; then no correction can PASS.")
     out.append("SELECT\n  " + ",\n  ".join(cols) + ";\n")
     out.append(f"-- The {d.items} behind the error, largest first.")
     out.append(f"SELECT {k}, reported_cents, expected_cents, reported_rows, expected_rows, "
