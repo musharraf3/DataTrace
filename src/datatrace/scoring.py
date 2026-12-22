@@ -133,8 +133,20 @@ def _side(sentence, start, end):
 def _clause(sentence, start, end):
     """Bounds of the clause around sentence[start:end]."""
     before = [m.end() for m in _CLAUSE_START.finditer(sentence, 0, start)]
-    after = _CLAUSE_START.search(sentence, end)
-    return (before[-1] if before else 0), (after.start() if after else len(sentence))
+    after = [m.start() for m in _CLAUSE_START.finditer(sentence, end)]
+    # "No real change and the reporting error was $X" has two explicitly
+    # different sides. Do not carry the first side's negation or direction
+    # into the second. Keep conjunctions within the same side joined.
+    for m in _AND.finditer(sentence):
+        left, right = sentence[:m.start()], sentence[m.end():]
+        different = (_REAL.search(left) and _ERROR.search(right)
+                     or _ERROR.search(left) and _REAL.search(right))
+        if different:
+            if m.end() <= start:
+                before.append(m.end())
+            elif m.start() >= end:
+                after.append(m.start())
+    return max(before, default=0), min(after, default=len(sentence))
 
 
 def _sign(sentence, start, end):
@@ -237,8 +249,8 @@ def _stated(cents, amounts, side, other_cents, levels=()):
     # A denied amount ("the error was not $649,400") is not a claim of that amount.
     want = 1 if cents > 0 else -1
     return any(
-        _close(value, cents) and label in (side, None) and sign in (0, want) and not denied
-        for value, label, sign, _neg, _money, _labels, denied in amounts
+        _close(value, cents) and label in (side, None) and sign in (0, want) and not denied and money
+        for value, label, sign, _neg, money, _labels, denied in amounts
     )
 
 

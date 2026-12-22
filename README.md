@@ -47,6 +47,32 @@ Add a key to `.env` and choose **Live Meta agent** to run it for real. Links nev
 
 ![How DataTrace works](docs/architecture.svg)
 
+## Independent report handoff (no model key)
+
+A reviewer can reproduce the numerical sections of an exported report without
+rerunning its model. For a self-contained synthetic retail incident:
+
+```sh
+python -m datatrace sample --output artifacts/review-incident.json
+python -m datatrace investigate artifacts/review-incident.json --output-dir artifacts/review
+python -m datatrace audit-report artifacts/review-incident.json artifacts/review/report.json
+```
+
+The audit matches the input fingerprint, contract, domain, four SQL/snapshot
+replays and contract reconciliation. It then independently verifies the
+published correction, or the current SQL if there is no correction, against the
+complete per-item/value multiset. It exits 0 only when these checks pass; a
+mismatch or failed SQL check exits 1, and malformed input exits 2. The audit
+prints machine-readable JSON with the exact reviewed file's SHA-256; a different
+app source hash is flagged but not itself a failure. For a completed live agent report, supply the exact finalized
+incident (including any clarified contract). Paused, ambiguous-contract and
+baseline runs cannot pass a complete audit.
+
+This is a numerical evidence handoff, not a cryptographic signature, an audit
+of every diagnostic query or model statement, proof of the source data's
+authenticity, or permission to publish a production correction. Keep both the
+report and incident in the same approved data boundary. Demo inputs are synthetic.
+
 ## Why it matters
 
 Finance, actuarial and analytics teams spend hours answering "is this number right?" before every cost or revenue review. Claims data makes it harder: late claims arrive for weeks (run-out), adjudication is pending, reversals net against paid, and eligibility files are rebuilt. A genuine trend and a data defect often land in the same month.
@@ -140,8 +166,10 @@ The first version caught only 19/28: the reviewer often *described* the planted 
 | Short explanation from each reconciliation, right amounts in the right direction | pass | 15 / 15 | 15 / 15 |
 | Same amounts in the opposite direction ("fell", "understated") | fail | 0 / 15 | **15 / 15** |
 | Claims a nonzero error, or real change, where the reconciliation says zero | fail | 0 / 4 | **4 / 4** |
+| Explicitly denies one correct dollar amount | fail | 0 / 15 | **15 / 15** |
+| Correct amounts joined by `and` | pass | 11 / 11 | 11 / 11 |
 
-The previous rubric only checked that both amounts appeared somewhere, so an explanation that called the error genuine and the run-out an error scored as correct. It now reads the label nearest each amount in its sentence, ignores cause keywords negated earlier in their clause, reads "million" and "k", stops reading "4 kinds" as $4,000 and percentages as dollars, and no longer counts a bare date as naming a cutoff change. Amounts are signed: a minus sign, accounting brackets or the nearest direction word in the clause must agree with the reconciliation, so the right size in the wrong direction fails, and a side that should be zero fails if the explanation puts an undenied money amount on it (quoted revenue totals don't count). Negations after the keyword are still missed, as the fifth row shows.
+The previous rubric only checked that both amounts appeared somewhere, so an explanation that called the error genuine and the run-out an error scored as correct. It now reads the label nearest each amount in its sentence, ignores cause keywords negated earlier in their clause, reads "million" and "k", stops reading "4 kinds" as $4,000 and percentages as dollars, and no longer counts a bare date as naming a cutoff change. Amounts are signed: a minus sign, accounting brackets or the nearest direction word in the clause must agree with the reconciliation, so the right size in the wrong direction fails, and a side that should be zero fails if the explanation puts an undenied money amount on it (quoted revenue totals don't count). Negations after the cause keyword are still missed, as the fifth row shows. This is a heuristic, not semantic validation: old-period qualifiers and complex wording can still be misread. Reviewers should check the underlying reconciliation and deterministic audit rather than rely on the rubric as a release gate.
 
 The benchmark table above was scored with the previous rubric. Its raw per-case reports are not in the repository, so it has not been rescored; the recorded runs score the same under both.
 
@@ -207,7 +235,33 @@ Upload an **Incident JSON** or **four CSV snapshots** (template ZIP in the sideb
 | claims (healthcare domain) | `claim_id,member_id,service_date,status,kind,paid_cents` with status paid, pending or denied and kind claim or reversal |
 | eligibility (healthcare domain) | `member_id,plan` |
 
-Up to 120,000 rows per table and 32 MiB per file. Metric SQL must return `order_id, revenue_cents` rows. The supported contract covers an inclusive start, exclusive end, one eligible status, and refund include/exclude/unknown. Unsupported grains are rejected rather than silently misverified.
+Each file must use its own domain's words: a claims file says `denied` and `reversal`, and errors name the claims column and line ("line 3: status must be paid, pending, or denied"). Up to 120,000 rows per table and 32 MiB per file. Metric SQL must return `order_id, revenue_cents` rows for retail, or `claim_id, paid_cents` rows for healthcare. CSV parse errors identify physical lines; snapshot-level validation identifies data rows (excluding the header and blank lines). The supported contract covers an inclusive start, exclusive end, one eligible status, and refund include/exclude/unknown. Unsupported grains are rejected rather than silently misverified.
+
+## Check your own warehouse (Snowflake)
+
+The investigation runs on snapshots in a SQLite sandbox. The question it answers belongs to a real warehouse, where the rows can't leave. `datatrace warehouse-check` writes a paste-and-run Snowflake worksheet that asks it in place:
+
+```bash
+datatrace warehouse-check incident.json \
+  --source claims=ANALYTICS.CLAIMS.INPATIENT \
+  --source eligibility=ANALYTICS.ELIG.SPANS \
+  --previous-at "2009-12-18 06:00" \
+  --report artifacts/investigation/report.json \
+  --output check.sql
+```
+
+It runs your current metric SQL unchanged (your tables are put in front of it as CTEs named like DataTrace's), builds the metric contract as SQL the same way DataTrace's verifier does, and compares the two as exact multisets of `(claim_id, cents)` pairs, the same test DataTrace's own verifier uses: a claim differs when any of its amounts appears a different number of times on the two sides, so amounts moved between rows are caught even when the total, row count, smallest and largest amount all agree. The last two statements return one summary row (reported, expected, reporting error, affected claims, invalid-row counts, `check_status`, and PASS, FAIL or INVALID REFERENCE for the correction from the report) and the claims behind the error, largest first. `--previous-at` reads each table with **Time Travel** (`AT(TIMESTAMP => ...)`), so the underlying change, previous contract total against current, needs no saved copy of the table from before the rebuild. A source can be a `SELECT` that renames your columns to DataTrace's (`claim_id, member_id, service_date, status, kind, paid_cents`). The incident JSON needs just `contract`, `current_sql` and `domain`, so no rows leave the warehouse.
+
+What the check refuses to paper over:
+
+- **Rows that break the contract.** Metric queries must return a non-NULL key and a whole number of cents. Rows with a NULL key, a NULL amount or a fractional amount are counted (`reported_invalid_rows`, `expected_invalid_rows`, `correction_invalid_rows`), never filled in with a stand-in value. A NULL key is kept as its own group, so it shows up among the affected claims instead of vanishing in a join.
+- **Invalid reported rows are explicitly marked.** `check_status` reads `INVALID REPORTED` if the current SQL returns invalid rows and its reference is valid. Such totals may be incomplete; a correction can PASS against valid reference rows without certifying the reported amount.
+- **A bad reference fails closed.** If the contract rows themselves are invalid (for example a qualifying claim with no paid amount), `check_status` and `correction_check` read `INVALID REFERENCE` and nothing can PASS.
+- **Nothing is dropped or replaced.** The worksheet creates only temporary tables named `datatrace_<run id>_*`, with a fresh random run id each time, and has no `DROP` or `OR REPLACE`.
+
+**Read the worksheet before you run it.** It is SQL written for an analyst to review, not a sandbox: your sources, current SQL and correction SQL are pasted in exactly as given, and it runs with your role's permissions.
+
+The same statements render for SQLite (`--dialect sqlite`), and `tests/test_warehouse.py` runs them on all 28 built-in incidents that have a settled contract (16 generated retail, 4 realistic retail, 8 CMS claims): every one reproduces DataTrace's own reconciliation exactly, including the flagship's $649,400 error across 69 claims and $4,561,400 of genuine run-out. `tests/test_warehouse.py` also has regressions for amounts moved between rows with the same count, sum, smallest and largest, duplicated rows, a NULL key, a fractional correction and an invalid reference. The Snowflake rendering itself has not yet been run against a Snowflake account.
 
 ## Security and API-key safety
 
@@ -253,6 +307,7 @@ src/datatrace/meta.py         Meta transport, agent loop, reviewer
 src/datatrace/intake.py       voice and screenshot intake
 src/datatrace/investigator.py replay, evidence, per-order verifier
 src/datatrace/runner.py       sandboxed SQLite
+src/datatrace/warehouse.py    Snowflake worksheet for the same check
 src/datatrace/scenarios.py    realistic Black Friday incidents
 src/datatrace/ui.py           Streamlit app
 src/datatrace/evaluate.py     benchmark harness
@@ -262,7 +317,7 @@ results/                      benchmark summary
 
 ## What's next
 
-- **Warehouse connectors.** Run the same bounded, read-only tools against DuckDB, Snowflake or BigQuery views instead of in-memory snapshots.
+- **Warehouse connectors.** `warehouse-check` already writes the verification for Snowflake; next is letting the agent's own bounded, read-only tools query DuckDB, Snowflake or BigQuery views instead of in-memory snapshots.
 - **More metric shapes.** Per-member-per-month rates, utilisation per 1,000, and ratios, with the verifier checking numerator and denominator multisets.
 - **Open-weight benchmark.** The adapter is ready; with partner credits, run the benchmark on Muse Spark Open or Muse Glimmer for teams whose data can't leave their infrastructure.
 - **Alerts in, briefs out.** Start investigations from a dashboard alert or Slack message and post the verified brief back.
@@ -270,4 +325,4 @@ results/                      benchmark summary
 
 ## Limits
 
-Synthetic data only: generated retail incidents, and CMS DE-SynPUF synthetic claims with simulated lag, reversals and defects. One SQL dialect (SQLite). Two domain profiles, both with a fact table and one dimension. Evidence references and independent checks do not verify every sentence a model writes; the reviewer flags unsupported details, and the UI shows open concerns. No multi-user authentication. MIT licensed. DE-SynPUF is a U.S. Government work in the public domain.
+Synthetic data only: generated retail incidents, and CMS DE-SynPUF synthetic claims with simulated lag, reversals and defects. The investigation runs in one SQL dialect (SQLite); the warehouse check also renders for Snowflake, untested on a live account. Two domain profiles, both with a fact table and one dimension. Evidence references and independent checks do not verify every sentence a model writes; the reviewer flags unsupported details, and the UI shows open concerns. No multi-user authentication. MIT licensed. DE-SynPUF is a U.S. Government work in the public domain.

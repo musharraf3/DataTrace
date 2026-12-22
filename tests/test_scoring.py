@@ -127,3 +127,17 @@ def test_a_label_past_and_belongs_to_the_next_amount():
     assert dollar_split_correct(text, REC_MIXED)
     assert not dollar_split_correct(
         "The error was about $5 thousand and real growth was roughly $649 thousand.", REC_MIXED)
+
+
+
+def test_negation_in_other_explicit_side_does_not_deny_amount():
+    rec = {**REC_MIXED, "underlying_change_cents": 0}
+    assert dollar_split_correct("There was no real change and the reporting error was $649,400.", rec)
+    assert not dollar_split_correct("There was no real change and the reporting error was not $649,400.", rec)
+    assert not dollar_split_correct("Real change was not $5,000 and reporting error was $649,400.", REC_MIXED)
+
+
+
+def test_bare_claim_counts_do_not_earn_currency_split():
+    assert not dollar_split_correct("Real growth was 5,000 claims; reporting error involved 649,400 claims.", REC_MIXED)
+    assert dollar_split_correct("Real growth was 5,000 dollars; reporting error was 649,400 USD.", REC_MIXED)

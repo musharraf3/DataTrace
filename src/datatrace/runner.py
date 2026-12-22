@@ -22,8 +22,8 @@ class QueryRunner:
     def __init__(self, snapshot, *, timeout=5.0, max_steps=60000000, max_rows=100, domain=None):
         from .domains import get
         from .inputs import validate_snapshot
-        snapshot = validate_snapshot(snapshot)
         d = self.domain = domain if hasattr(domain, "fact") else get(domain)
+        snapshot = validate_snapshot(snapshot, d)
         self.tables = {d.fact, d.dim}
         self.connection = sqlite3.connect(":memory:")
         self.connection.execute(f"CREATE TABLE {d.fact} ({d.key} INTEGER, {d.member} INTEGER, "
