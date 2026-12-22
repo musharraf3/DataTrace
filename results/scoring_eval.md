@@ -10,9 +10,11 @@
 | signed | Dollar split correct | pass | 15 of 15 | 15 of 15 |
 | direction flipped | Dollar split correct | fail | 0 of 15 | 15 of 15 |
 | claims a zero side | Dollar split correct | fail | 0 of 4 | 4 of 4 |
+| amount denied | Dollar split correct | fail | 0 of 15 | 15 of 15 |
 | cause denied | Root cause named | fail | 0 of 12 | 12 of 12 |
 | denied after | Root cause named | fail | 0 of 12 | 0 of 12 |
 | swapped | Dollar split correct | fail | 0 of 11 | 11 of 11 |
+| joined by "and" | Dollar split correct | pass | 11 of 11 | 11 of 11 |
 
 ## Still scored wrong
 
