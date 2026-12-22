@@ -101,3 +101,29 @@ def test_a_labelled_error_matching_the_real_change_still_fails():
 
 def test_amounts_in_cents_are_read_as_dollars():
     assert labelled_amounts("A defect of 64940000 cents.") == [(649400.0, "error")]
+
+
+REC_MIXED = {"underlying_change_cents": 500000, "current_error_cents": 64940000,
+             "previous_expected_cents": None, "current_expected_cents": None}
+
+
+def test_a_denied_amount_is_not_a_claim_of_it():
+    # Saying the error was NOT the right amount must not earn the dollar split.
+    assert not dollar_split_correct("Real growth was $5,000 and the error was not $649,400.", REC_MIXED)
+    assert not dollar_split_correct("Real growth was $5,000; there was no error of $649,400.", REC_MIXED)
+
+
+def test_a_denial_after_the_amount_does_not_deny_it():
+    # "not the $654,400 reported" denies a different figure; the $5,000 before it stands.
+    text = "Real change was $5,000 — not the $654,400 reported — and the error was $649,400."
+    assert dollar_split_correct(text, REC_MIXED)
+
+
+def test_a_label_past_and_belongs_to_the_next_amount():
+    # "duplicate" is fewer characters from "$5 thousand" than "growth" is, but it sits past
+    # the "and", so it labels the second amount, not the first.
+    text = "Real growth was about $5 thousand and the duplicate error was roughly $649 thousand."
+    assert labelled_amounts(text) == [(5000.0, "real"), (649000.0, "error")]
+    assert dollar_split_correct(text, REC_MIXED)
+    assert not dollar_split_correct(
+        "The error was about $5 thousand and real growth was roughly $649 thousand.", REC_MIXED)

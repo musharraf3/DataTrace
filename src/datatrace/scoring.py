@@ -8,7 +8,8 @@ Ground truth comes from the deterministic contract reconciliation, never from a 
 Both checks read the explanation the way a reviewer would. A cause keyword only counts
 when it isn't negated earlier in its own clause ("no duplicate members"), and a dollar
 amount only counts for a side when the nearest label in its sentence doesn't put it on
-the other side, so swapping the real change and the error fails. Amounts are signed: a
+the other side, so swapping the real change and the error fails, and an amount the
+explanation denies ("the error was not $649,400") does not count as stating it. Amounts are signed: a
 minus sign, accounting brackets or the nearest direction word in the clause ("fell",
 "understated", "rose", "overstated") must agree with the sign of the reconciled amount,
 so the right size in the wrong direction fails. When a side should be zero, an explanation
@@ -99,17 +100,31 @@ def amounts(text):
     return values
 
 
+_AND = re.compile(r"\band\b")
+_ACROSS_AND = 10_000
+
+
 def _side(sentence, start, end):
-    """'real', 'error' or None: the label nearest to the amount at sentence[start:end]."""
+    """'real', 'error' or None: the label nearest to the amount at sentence[start:end].
+
+    A label on the far side of an "and" loses to any label on the near side, so in "real
+    growth was about $5 thousand and the duplicate error was..." the $5 thousand stays real
+    even though "duplicate" is fewer characters away than "growth".
+    """
     best = None
     for side, pattern in (("real", _REAL), ("error", _ERROR)):
         for m in pattern.finditer(sentence):
             if m.end() <= start:
                 distance = start - m.end()
+                between = sentence[m.end() : start]
             elif m.start() >= end:
                 distance = m.start() - end
+                between = sentence[end : m.start()]
             else:
                 distance = 0
+                between = ""
+            if _AND.search(between):
+                distance += _ACROSS_AND
             if best is None or distance < best[0]:
                 best = (distance, side)
     return best[1] if best else None
@@ -171,13 +186,16 @@ def signed_amounts(text):
 
 def _signed_with_clause_labels(text):
     """As `signed_amounts`, plus the set of labels ('real', 'error') written in the amount's own
-    clause, which tells an explicit label apart from one borrowed from a neighbouring clause."""
+    clause, which tells an explicit label apart from one borrowed from a neighbouring clause, and
+    whether a negation comes before the amount in that clause ("the error was not $649,400"),
+    which denies the amount itself rather than something else in the clause."""
     out = []
     for value, money, s, a, b in _amounts_with_context(text):
         lo, hi = _clause(s, a, b)
         clause = s[lo:hi]
         labels = {side for side, pattern in (("real", _REAL), ("error", _ERROR)) if pattern.search(clause)}
-        out.append((value, _side(s, a, b), _sign(s, a, b), bool(_NEGATION.search(clause)), money, labels))
+        denied = bool(_NEGATION.search(s[lo:a]))
+        out.append((value, _side(s, a, b), _sign(s, a, b), bool(_NEGATION.search(clause)), money, labels, denied))
     return out
 
 
@@ -214,11 +232,13 @@ def _stated(cents, amounts, side, other_cents, levels=()):
             and not negated
             and not (other_cents and _close(value, other_cents) and (side not in labels or other in labels))
             and not any(_close(value, level) for level in levels)
-            for value, label, _, negated, money, labels in amounts
+            for value, label, _, negated, money, labels, _denied in amounts
         )
+    # A denied amount ("the error was not $649,400") is not a claim of that amount.
     want = 1 if cents > 0 else -1
     return any(
-        _close(value, cents) and label in (side, None) and sign in (0, want) for value, label, sign, *_ in amounts
+        _close(value, cents) and label in (side, None) and sign in (0, want) and not denied
+        for value, label, sign, _neg, _money, _labels, denied in amounts
     )
 
 

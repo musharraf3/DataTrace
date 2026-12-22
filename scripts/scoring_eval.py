@@ -17,6 +17,10 @@ It also writes a short explanation from each run's reconciliation, three ways:
 - direction flipped: the same amounts in the opposite direction. Dollar split must fail.
 - claims a zero side: where the reconciliation says the error (or the real change) is zero, the
   explanation claims a nonzero amount for it. Dollar split must fail.
+- amount denied: one side's right amount is stated and the other side's right amount is denied
+  ("The reporting error was not $649,400.00."). Dollar split must fail.
+- joined by "and": both amounts in one sentence, written in thousands and joined by "and", so
+  the next label after the first amount belongs to the second. Dollar split must pass.
 
 Scores every text with the previous rubric (scripts/scoring_v1.py) and the current one, and writes
 results/scoring_eval.md. Exits non-zero if the current rubric gets a required case wrong.
@@ -134,6 +138,26 @@ def claims_zero_side(rec):
     return None
 
 
+def amount_denied(rec):
+    """State one side's right amount and deny the other side's right amount."""
+    real, error = rec["underlying_change_cents"], rec["current_error_cents"]
+    if error:
+        return _sentence("real", real) + f" The reporting error was not ${abs(error) / 100:,.2f}."
+    if real:
+        return f"The real change was not ${abs(real) / 100:,.2f}. " + _sentence("error", error)
+    return None
+
+
+def joined_by_and(rec):
+    """Both amounts in one sentence, in thousands, joined by "and"."""
+    real, error = rec["underlying_change_cents"], rec["current_error_cents"]
+    if not real or not error:
+        return None
+    return (f"The real change was {'an increase' if real > 0 else 'a decrease'} of about "
+            f"${abs(real) / 1e5:.4g} thousand and a reporting error "
+            f"{'overstated' if error > 0 else 'understated'} the total by ${abs(error) / 1e5:.4g} thousand.")
+
+
 def main():
     rows, failures = [], []
     for path in sorted((ROOT / "examples" / "recorded").glob("*.json")):
@@ -169,6 +193,9 @@ def main():
             score("signed", signed(rec), "split", True)
             score("direction flipped", signed(rec, flip=-1), "split", False)
             score("claims a zero side", claims_zero_side(rec), "split", False)
+            score("amount denied", amount_denied(rec), "split", False)
+        if mixed:
+            score("joined by \"and\"", joined_by_and(rec), "split", True)
         if family in DENIALS:
             before, after = DENIALS[family]
             score("cause denied", before + " The change is genuine run-out.", "named", False)
