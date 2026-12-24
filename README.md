@@ -47,6 +47,22 @@ Add a key to `.env` and choose **Live Meta agent** to run it for real. Links nev
 
 ![How DataTrace works](docs/architecture.svg)
 
+## Buyer review packet: release or hold?
+
+Generate a decision-led, independently checked packet from both bundled synthetic cases:
+
+```sh
+python -m datatrace reviewer-handoff --output-dir artifacts/handoff
+```
+
+[Read the preview](docs/reviewer_handoff.md), or open the generated
+`artifacts/handoff/review.md`. It recommends holding the defective
+healthcare dashboard, shows the measured run-out versus the reporting error,
+and links the exact incident, report and numerical audit. A distinct realistic
+retail exercise includes no-key reproduction commands. No model or warehouse
+connection is used; a passing audit supports controlled re-review, not a
+production release authorization. Use a new output directory for each packet.
+
 ## Independent report handoff (no model key)
 
 A reviewer can reproduce the numerical sections of an exported report without
@@ -288,7 +304,7 @@ The same statements render for SQLite (`--dialect sqlite`), and `tests/test_ware
 
 ## Built during the hackathon
 
-All code in this repository was written between **Oct 28 and Nov 3, 2026**, inside the event's building window (Oct 27 – Nov 4).
+The original hackathon implementation was written between **Oct 28 and Nov 3, 2026**, inside the event's building window (Oct 27 – Nov 4).
 
 | Date (PT) | Work |
 | --- | --- |
