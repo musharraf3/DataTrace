@@ -26,6 +26,8 @@ def _print_event(event):
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="datatrace")
     commands = parser.add_subparsers(dest="command", required=True)
+    handoff = commands.add_parser("reviewer-handoff", help="Build the offline synthetic buyer review packet.")
+    handoff.add_argument("--output-dir", default="artifacts/handoff")
     sample = commands.add_parser("sample", help="Create a reusable incident input template.")
     sample.add_argument("--family", choices=["duplicate_join", "dropped_records", "date_filter", "growth", "ambiguous"], default="duplicate_join")
     sample.add_argument("--realistic", choices=list(SCENARIOS), help="Write a ~4k-order realistic incident instead.")
@@ -60,6 +62,10 @@ def main(argv=None):
     audit.add_argument("report")
     args = parser.parse_args(argv)
     try:
+        if args.command == "reviewer-handoff":
+            from .handoff import generate_handoff
+            print(f"Created {generate_handoff(args.output_dir)}")
+            return
         if args.command == "sample":
             destination = Path(args.output)
             destination.parent.mkdir(parents=True, exist_ok=True)
