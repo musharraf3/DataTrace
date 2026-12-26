@@ -47,7 +47,7 @@ Add a key to `.env` and choose **Live Meta agent** to run it for real. Links nev
 
 ![How DataTrace works](docs/architecture.svg)
 
-## Buyer review packet: release or hold?
+## Review packet: release or hold?
 
 Generate a decision-led, independently checked packet from both bundled synthetic cases:
 
@@ -342,3 +342,7 @@ results/                      benchmark summary
 ## Limits
 
 Synthetic data only: generated retail incidents, and CMS DE-SynPUF synthetic claims with simulated lag, reversals and defects. The investigation runs in one SQL dialect (SQLite); the warehouse check also renders for Snowflake, untested on a live account. Two domain profiles, both with a fact table and one dimension. Evidence references and independent checks do not verify every sentence a model writes; the reviewer flags unsupported details, and the UI shows open concerns. No multi-user authentication. MIT licensed. DE-SynPUF is a U.S. Government work in the public domain.
+
+GitHub-hosted checks stopped starting on this account on Dec 22, 2026, because of a billing block, so changes merged since then were tested locally, on Python 3.13 only, and not on the Python 3.11 the workflow uses. Locally, 190 tests pass (the two that import the Streamlit app were not run, because Streamlit was not installed there), and the workflow's other offline steps pass (scoring eval reproduces byte for byte, the three offline benchmark splits, sample, investigate, warehouse-check and audit-report). The live Meta-model runs and the billable benchmark were not rerun; the published model results are the recorded runs.
+
+This is a personal project, built for the Meta Global AI Developer Hackathon 2026.
