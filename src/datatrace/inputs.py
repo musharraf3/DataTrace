@@ -15,8 +15,36 @@ ORDER_COLUMNS = ["order_id", "customer_id", "order_date", "status", "kind", "rev
 CUSTOMER_COLUMNS = ["customer_id", "region"]
 
 
+CONTRACT_KEYS = ["name", "grain", "unit", "start", "end_exclusive", "status", "refund_policy", "customer_coverage"]
+BUNDLE_KEYS = ["format_version", "domain", "description", "contract", "snapshots", "previous_sql", "current_sql"]
+# int() also accepts "1_000", " 12 ", "+5" and non-ASCII digits. None of those is a
+# number a warehouse export writes, so each one means the file is not what it seems.
+WHOLE_NUMBER = re.compile(r"-?(0|[1-9][0-9]*)")
+
+
 class InputError(ValueError):
     pass
+
+
+def reject_unknown(given, known, label):
+    """A field this version does not use must be an error, never ignored: the
+    person who wrote it expects it to change the answer."""
+    unknown = sorted(str(key)[:40] for key in set(given) - set(known))
+    if unknown:
+        raise InputError(f"{label} has fields DataTrace does not support: {', '.join(unknown)}. "
+                         f"Supported: {', '.join(known)}.")
+
+
+def strict_json(raw, label="JSON"):
+    """json.loads keeps the last of two identical keys without saying so."""
+    def pairs(items):
+        seen = {}
+        for key, value in items:
+            if key in seen:
+                raise InputError(f"{label} repeats the field {key[:40]!r}; keep one.")
+            seen[key] = value
+        return seen
+    return json.loads(raw, object_pairs_hook=pairs)
 
 
 def _date(value, label):
@@ -32,6 +60,7 @@ def _date(value, label):
 def validate_contract(contract):
     if not isinstance(contract, dict):
         raise InputError("Metric contract must be an object.")
+    reject_unknown(contract, CONTRACT_KEYS, "Metric contract")
     result = dict(contract)
     _date(result.get("start"), "Start date")
     _date(result.get("end_exclusive"), "Exclusive end date")
@@ -150,9 +179,10 @@ def load_bundle(raw):
     if not isinstance(raw, bytes) or len(raw) > MAX_BYTES:
         raise InputError("Incident JSON must be at most 32 MiB.")
     try:
-        data = json.loads(raw)
+        data = strict_json(raw, "Incident JSON")
         if not isinstance(data, dict) or data.get("format_version") != 1:
             raise InputError("Expected incident format_version 1.")
+        reject_unknown(data, BUNDLE_KEYS, "Incident JSON")
         from .domains import DOMAINS
         domain = data.get("domain", "revenue")
         if domain not in DOMAINS:
@@ -193,10 +223,10 @@ def load_csv(raw, table, domain=None):
             parsed = {}
             for key, value in row.items():
                 try:
+                    if key in integer_columns and not WHOLE_NUMBER.fullmatch(value):
+                        raise ValueError
                     parsed[key] = int(value) if key in integer_columns else value
                 except ValueError:
-                    # int() and str.isdigit() do not accept the same Unicode characters.
-                    # Point at the column that actually failed instead of guessing.
                     raise InputError(f"CSV line {line}: {key} must be a whole number (got {str(value)[:20]!r}).") from None
             mapped = {name: parsed[shown] for name, shown in zip(internal, columns)}
             if table == "orders":

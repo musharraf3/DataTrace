@@ -1,0 +1,124 @@
+{
+ "format_version": 1,
+ "domain": "revenue",
+ "description": "The region breakdown was added this week. The total did not move at all.",
+ "contract": {
+  "name": "Paid October revenue",
+  "start": "2026-10-01",
+  "end_exclusive": "2026-11-01",
+  "status": "paid",
+  "refund_policy": "exclude"
+ },
+ "snapshots": {
+  "previous": {
+   "orders": [
+    [
+     11,
+     1,
+     "2026-10-03",
+     "paid",
+     "sale",
+     8000
+    ],
+    [
+     12,
+     2,
+     "2026-10-09",
+     "paid",
+     "sale",
+     12000
+    ],
+    [
+     13,
+     3,
+     "2026-10-15",
+     "paid",
+     "sale",
+     5000
+    ],
+    [
+     14,
+     4,
+     "2026-10-21",
+     "paid",
+     "sale",
+     12000
+    ]
+   ],
+   "customers": [
+    [
+     1,
+     "West"
+    ],
+    [
+     2,
+     "East"
+    ],
+    [
+     3,
+     "North"
+    ],
+    [
+     4,
+     "South"
+    ]
+   ]
+  },
+  "current": {
+   "orders": [
+    [
+     11,
+     1,
+     "2026-10-03",
+     "paid",
+     "sale",
+     8000
+    ],
+    [
+     12,
+     2,
+     "2026-10-09",
+     "paid",
+     "sale",
+     12000
+    ],
+    [
+     13,
+     3,
+     "2026-10-15",
+     "paid",
+     "sale",
+     5000
+    ],
+    [
+     14,
+     4,
+     "2026-10-21",
+     "paid",
+     "sale",
+     12000
+    ]
+   ],
+   "customers": [
+    [
+     1,
+     "West"
+    ],
+    [
+     2,
+     "East"
+    ],
+    [
+     2,
+     "East Coast"
+    ],
+    [
+     3,
+     "North"
+    ]
+   ]
+  }
+ },
+ "previous_sql": "SELECT order_id, revenue_cents FROM orders WHERE status = 'paid' AND order_date >= '2026-10-01' AND order_date < '2026-11-01'",
+ "current_sql": "SELECT order_id, revenue_cents FROM orders JOIN customers USING (customer_id) WHERE status = 'paid' AND order_date >= '2026-10-01' AND order_date < '2026-11-01'"
+}

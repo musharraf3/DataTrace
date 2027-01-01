@@ -47,6 +47,53 @@ Add a key to `.env` and choose **Live Meta agent** to run it for real. Links nev
 
 ![How DataTrace works](docs/architecture.svg)
 
+## From a wrong number to a signed decision, in one command
+
+```sh
+python -m datatrace replay --output-dir artifacts/replay
+```
+
+No key and no model. It replays the bundled claims incident and writes one folder: the wrong report, **every** affected row with the reason it is wrong, the corrected query, what is still unsettled, and a decision. On the flagship incident the $649,400 error turns out to be two errors pulling in opposite directions:
+
+| Reason | Claims | Effect on the total |
+| --- | ---: | ---: |
+| counted more than once | 64 | $718,400.00 |
+| left out | 5 | -$69,000.00 |
+| **Total** | **69** | **$649,400.00** |
+
+The decision is one of three words. `HOLD`: at least one row is wrong, even when the total happens to be right. `MATCHES`: every row agrees with the metric contract. `UNKNOWN`: the contract is incomplete or a query would not run. Give it your own incident with `replay incident.json`.
+
+**Sign-off.** A named person records what they decided and how many minutes it took:
+
+```sh
+python -m datatrace sign-off artifacts/replay --reviewer "Your name" --decision accept-correction --minutes 6
+```
+
+It re-checks the folder first and refuses if any file changed, if the packet is already signed, or if the choice does not fit (an `UNKNOWN` packet cannot be accepted). `--manual-minutes` holds the time the same question took by hand, when someone measured it. This repository has no such measurement yet, so it claims no time saving. The record is typed text tied to file hashes, not a cryptographic signature.
+
+### Use exports as they come
+
+`import` takes two table exports per snapshot and a mapping file that says what your columns and codes mean, so the files can come from any warehouse:
+
+```sh
+cd examples/import
+python -m datatrace import mapping.json --previous-fact previous_claims.csv --previous-dim previous_eligibility.csv --current-fact current_claims.csv --current-dim current_eligibility.csv --output-dir ../../artifacts/import
+python -m datatrace replay ../../artifacts/import --output-dir ../../artifacts/import-replay
+```
+
+[mapping.json](examples/import/mapping.json) covers column names, status and adjustment codes, the date pattern, dollars or cents, and text IDs (`007` and `7` stay different members; the review shows your IDs, not internal numbers). A blank ID or amount, a repeated claim, an unmapped code, a fraction of a cent or a short row stops the import and lists each line. Nothing is loaded with a warning. `receipt.json` records each file's hash, rows read, rows loaded and the columns it did not use. Your SQL still has to be written against DataTrace's table and column names.
+
+### Test it on incidents someone else wrote
+
+[examples/practice](examples/practice) has seven small cases: three wrong reports, three correct ones that look suspicious, and one that cannot be decided. `blind-eval` decides every case before it opens the answers, and compares with the usual quick check, running the old query on the new data ([results](results/practice_cases.md)):
+
+| | DataTrace | Old query on new data |
+| --- | ---: | ---: |
+| Right decision and total | 7 of 7 | 4 of 7 |
+| Held a correct report | 0 of 3 | 0 of 3 |
+
+The quick check misses errors that cancel out, a mistake present in both queries, and a missing refund rule. **These seven were written by the coding agent that wrote the checker, after reading it. They are a regression test and a template, not independent evidence.** To run a real blind test, someone outside the project writes incidents in the same format, keeps `answers.json`, and sends only the incidents and the seal that `blind-seal answers.json` prints. `blind-eval FOLDER --answers answers.json --seal SEAL` then shows the answers were not changed afterwards.
+
 ## Review packet: release or hold?
 
 Generate a decision-led, independently checked packet from both bundled synthetic cases:
@@ -251,7 +298,7 @@ Upload an **Incident JSON** or **four CSV snapshots** (template ZIP in the sideb
 | claims (healthcare domain) | `claim_id,member_id,service_date,status,kind,paid_cents` with status paid, pending or denied and kind claim or reversal |
 | eligibility (healthcare domain) | `member_id,plan` |
 
-Each file must use its own domain's words: a claims file says `denied` and `reversal`, and errors name the claims column and line ("line 3: status must be paid, pending, or denied"). Up to 120,000 rows per table and 32 MiB per file. Metric SQL must return `order_id, revenue_cents` rows for retail, or `claim_id, paid_cents` rows for healthcare. CSV parse errors identify physical lines; snapshot-level validation identifies data rows (excluding the header and blank lines). The supported contract covers an inclusive start, exclusive end, one eligible status, and refund include/exclude/unknown. Unsupported grains are rejected rather than silently misverified.
+Each file must use its own domain's words: a claims file says `denied` and `reversal`, and errors name the claims column and line ("line 3: status must be paid, pending, or denied"). Up to 120,000 rows per table and 32 MiB per file. Metric SQL must return `order_id, revenue_cents` rows for retail, or `claim_id, paid_cents` rows for healthcare. CSV parse errors identify physical lines; snapshot-level validation identifies data rows (excluding the header and blank lines). The supported contract covers an inclusive start, exclusive end, one eligible status, and refund include/exclude/unknown. Unsupported grains are rejected rather than silently misverified. So are fields it does not know: a contract with an extra rule such as `minimum_revenue_cents`, or a JSON file that repeats a field, is an error and not ignored.
 
 ## Check your own warehouse (Snowflake)
 
@@ -344,5 +391,7 @@ results/                      benchmark summary
 Synthetic data only: generated retail incidents, and CMS DE-SynPUF synthetic claims with simulated lag, reversals and defects. The investigation runs in one SQL dialect (SQLite); the warehouse check also renders for Snowflake, untested on a live account. Two domain profiles, both with a fact table and one dimension. Evidence references and independent checks do not verify every sentence a model writes; the reviewer flags unsupported details, and the UI shows open concerns. No multi-user authentication. MIT licensed. DE-SynPUF is a U.S. Government work in the public domain.
 
 Validation history: for the reviewer-handoff revision in [PR #7](https://github.com/musharraf3/DataTrace/pull/7#issuecomment-8040385887), the independent offline workflow passed all 203 tests on Python 3.11.18 and 3.12.16, both synthetic report audits, all 50 offline benchmark cases on Python 3.11, and the sample, investigate, warehouse-template and audit CLI checks. Its exact-head hosted Python 3.11 workflow also succeeded. The subsequent documentation-only changes in PR #8 do not alter the tested code, workflows, or data. A separate local run reported in PR #8 used Python 3.13 and skipped Streamlit-dependent tests; that narrower run does not supersede the earlier independent validation. Some account-wide hosted checks have failed before executing job steps; their cause is not independently established. The live Meta-model runs, live Snowflake checks and billable benchmark were not rerun; published model results are recorded runs.
+
+Changes on January 1, 2027 (replay, sign-off, import, sealed-answer runs, stricter input): tested locally on Python 3.13 without Streamlit, so the app tests were not run for them. Until then, a report whose previous version was wrong and whose current version is right was labelled "genuine change" by the offline check; it is now labelled as an earlier error being corrected. The model-run benchmark above is unaffected: none of its incidents has that shape, and it was not rerun.
 
 This is a personal project, built for the Meta Global AI Developer Hackathon 2026.

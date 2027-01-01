@@ -1,0 +1,100 @@
+{
+ "format_version": 1,
+ "domain": "revenue",
+ "description": "Revenue rose overnight. Nobody changed the query.",
+ "contract": {
+  "name": "Paid October revenue",
+  "start": "2026-10-01",
+  "end_exclusive": "2026-11-01",
+  "status": "paid",
+  "refund_policy": "exclude"
+ },
+ "snapshots": {
+  "previous": {
+   "orders": [
+    [
+     41,
+     1,
+     "2026-10-31",
+     "paid",
+     "sale",
+     9900
+    ],
+    [
+     42,
+     2,
+     "2026-10-12",
+     "paid",
+     "sale",
+     4100
+    ]
+   ],
+   "customers": [
+    [
+     1,
+     "West"
+    ],
+    [
+     2,
+     "East"
+    ],
+    [
+     3,
+     "North"
+    ],
+    [
+     4,
+     "South"
+    ]
+   ]
+  },
+  "current": {
+   "orders": [
+    [
+     41,
+     1,
+     "2026-10-31",
+     "paid",
+     "sale",
+     9900
+    ],
+    [
+     42,
+     2,
+     "2026-10-12",
+     "paid",
+     "sale",
+     4100
+    ],
+    [
+     43,
+     3,
+     "2026-11-01",
+     "paid",
+     "sale",
+     26000
+    ]
+   ],
+   "customers": [
+    [
+     1,
+     "West"
+    ],
+    [
+     2,
+     "East"
+    ],
+    [
+     3,
+     "North"
+    ],
+    [
+     4,
+     "South"
+    ]
+   ]
+  }
+ },
+ "previous_sql": "SELECT order_id, revenue_cents FROM orders WHERE status = 'paid' AND order_date >= '2026-10-01' AND order_date <= '2026-11-01'",
+ "current_sql": "SELECT order_id, revenue_cents FROM orders WHERE status = 'paid' AND order_date >= '2026-10-01' AND order_date <= '2026-11-01'"
+}

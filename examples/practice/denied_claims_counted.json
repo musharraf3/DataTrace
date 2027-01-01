@@ -1,0 +1,132 @@
+{
+ "format_version": 1,
+ "domain": "healthcare",
+ "description": "The status filter was simplified and paid claims rose.",
+ "contract": {
+  "name": "Paid October claims",
+  "start": "2026-10-01",
+  "end_exclusive": "2026-11-01",
+  "status": "paid",
+  "refund_policy": "exclude"
+ },
+ "snapshots": {
+  "previous": {
+   "orders": [
+    [
+     31,
+     1,
+     "2026-10-05",
+     "paid",
+     "sale",
+     20000
+    ],
+    [
+     32,
+     2,
+     "2026-10-06",
+     "paid",
+     "sale",
+     15000
+    ],
+    [
+     34,
+     3,
+     "2026-10-08",
+     "cancelled",
+     "sale",
+     90000
+    ],
+    [
+     35,
+     3,
+     "2026-10-09",
+     "pending",
+     "sale",
+     7000
+    ]
+   ],
+   "customers": [
+    [
+     1,
+     "Gold"
+    ],
+    [
+     2,
+     "Silver"
+    ],
+    [
+     3,
+     "Gold"
+    ],
+    [
+     4,
+     "Bronze"
+    ]
+   ]
+  },
+  "current": {
+   "orders": [
+    [
+     31,
+     1,
+     "2026-10-05",
+     "paid",
+     "sale",
+     20000
+    ],
+    [
+     32,
+     2,
+     "2026-10-06",
+     "paid",
+     "sale",
+     15000
+    ],
+    [
+     34,
+     3,
+     "2026-10-08",
+     "cancelled",
+     "sale",
+     90000
+    ],
+    [
+     35,
+     3,
+     "2026-10-09",
+     "pending",
+     "sale",
+     7000
+    ],
+    [
+     33,
+     4,
+     "2026-10-28",
+     "paid",
+     "sale",
+     11000
+    ]
+   ],
+   "customers": [
+    [
+     1,
+     "Gold"
+    ],
+    [
+     2,
+     "Silver"
+    ],
+    [
+     3,
+     "Gold"
+    ],
+    [
+     4,
+     "Bronze"
+    ]
+   ]
+  }
+ },
+ "previous_sql": "SELECT claim_id, paid_cents FROM claims WHERE status = 'paid' AND service_date >= '2026-10-01' AND service_date < '2026-11-01'",
+ "current_sql": "SELECT claim_id, paid_cents FROM claims WHERE status <> 'pending' AND service_date >= '2026-10-01' AND service_date < '2026-11-01'"
+}
