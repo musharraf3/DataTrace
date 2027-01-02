@@ -289,3 +289,42 @@ def test_practice_files_match_their_script(tmp_path, monkeypatch):
     script["main"]()
     for path in PRACTICE.glob("*.json"):
         assert path.read_bytes() == (tmp_path / path.name).read_bytes()
+
+@pytest.mark.parametrize("change", ["missing_entry", "missing_artifact", "unlisted_artifact", "inconsistent_rows", "report"])
+def test_sign_off_requires_complete_reproduced_evidence(tmp_path, capsys, change):
+    out = tmp_path / "packet"
+    main(["replay", str(PRACTICE / "denied_claims_counted.json"), "--output-dir", str(out)])
+    manifest = json.loads((out / "manifest.json").read_text())
+    rows = out / "affected_rows.csv"
+    if change in {"missing_entry", "missing_artifact"}:
+        del manifest["files"][rows.name]
+        if change == "missing_artifact":
+            rows.unlink()
+    elif change == "unlisted_artifact":
+        (out / "unexpected.csv").write_text("unexpected\n")
+    elif change == "inconsistent_rows":
+        rows.write_text(rows.read_text().splitlines()[0] + "\n")
+        manifest["files"][rows.name] = hashlib.sha256(rows.read_bytes()).hexdigest()
+    else:
+        report = out / "report.json"
+        data = json.loads(report.read_text())
+        data["summary"] = "Unverified summary"
+        report.write_text(json.dumps(data, indent=2))
+        manifest["files"][report.name] = hashlib.sha256(report.read_bytes()).hexdigest()
+    (out / "manifest.json").write_text(json.dumps(manifest))
+    capsys.readouterr()
+    code, err = fails(capsys, "sign-off", str(out), "--reviewer", "R", "--decision", "hold", "--minutes", "1")
+    assert code == 2 and "Build a new packet" in err and not (out / "sign_off.json").exists()
+
+
+def test_sign_off_can_require_an_independently_pinned_manifest(tmp_path, capsys):
+    out = tmp_path / "packet"
+    main(["replay", str(PRACTICE / "denied_claims_counted.json"), "--output-dir", str(out)])
+    seal = hashlib.sha256((out / "manifest.json").read_bytes()).hexdigest()
+    capsys.readouterr()
+    code, err = fails(capsys, "sign-off", str(out), "--reviewer", "R", "--decision", "hold",
+                      "--minutes", "1", "--manifest-sha256", "0" * 64)
+    assert code == 2 and "independently recorded digest" in err
+    main(["sign-off", str(out), "--reviewer", "R", "--decision", "hold", "--minutes", "1",
+          "--manifest-sha256", seal])
+    assert json.loads((out / "sign_off.json").read_text())["independently_pinned_manifest"]

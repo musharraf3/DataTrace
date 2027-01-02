@@ -3,13 +3,14 @@
 build_packet replays the wrong report, works out every affected row and why it is
 wrong, checks the corrected query, and writes one folder. The decision is one of
 three words, and UNKNOWN is a real answer. sign_off records what a named person
-decided after re-checking that nothing in the folder changed.
+decided after re-checking the exact evidence set and reproducing the calculation.
 """
 
 import csv
 import hashlib
 import io
 import json
+import math
 from datetime import datetime
 from pathlib import Path
 
@@ -214,13 +215,7 @@ def _sha(raw):
     return hashlib.sha256(raw).hexdigest()
 
 
-def build_packet(incident, destination, keys=None):
-    destination = Path(destination)
-    if destination.exists():
-        raise ValueError("Choose a new output directory; existing packets are not overwritten.")
-    raw = json.dumps(bundle_dict(incident), indent=2).encode("utf-8")
-    incident = load_bundle(raw)  # Decide on exactly what is written down.
-    result = decide(incident)
+def _packet_files(incident, result, raw, keys):
     files = {"incident.json": raw, "review.md": _review(incident, result, keys).encode("utf-8")}
     if result["report"]:
         report_bytes = json.dumps(result["report"], indent=2).encode("utf-8")
@@ -232,6 +227,18 @@ def build_packet(incident, destination, keys=None):
         files["affected_rows.csv"] = _rows_csv(incident, result["rows"], keys).encode("utf-8")
     if keys:
         files["keys.json"] = json.dumps(keys, indent=2).encode("utf-8")
+    return files
+
+
+def build_packet(incident, destination, keys=None):
+    destination = Path(destination)
+    if destination.exists():
+        raise ValueError("Choose a new output directory; existing packets are not overwritten.")
+    raw = json.dumps(bundle_dict(incident), indent=2).encode("utf-8")
+    incident = load_bundle(raw)
+    result = decide(incident)
+    _validate_keys(incident, keys)
+    files = _packet_files(incident, result, raw, keys)
     manifest = {"packet_version": 1, "decision": result["decision"], "why": result["why"],
                 "files": {name: _sha(content) for name, content in sorted(files.items())}}
     destination.mkdir(parents=True)
@@ -241,7 +248,55 @@ def build_packet(incident, destination, keys=None):
     return manifest
 
 
-def sign_off(folder, *, reviewer, decision, minutes, manual_minutes=None, note="", now=None):
+def _validate_keys(incident, keys):
+    """Imported labels are not proof of source identity; check their complete mapping shape."""
+    if keys is None:
+        return
+    from .domains import get
+    d = get(incident.domain)
+    items = {str(row[0]) for snap in incident.snapshots.values() for row in snap["orders"]}
+    members = ({str(row[1]) for snap in incident.snapshots.values() for row in snap["orders"]}
+               | {str(row[0]) for snap in incident.snapshots.values() for row in snap["customers"]})
+    if not isinstance(keys, dict) or set(keys) != {d.key, d.member}:
+        raise ValueError("Invalid imported key map. Build a new packet.")
+    for field, expected in [(d.key, items), (d.member, members)]:
+        mapping = keys[field]
+        if (not isinstance(mapping, dict) or set(mapping) != expected
+                or any(not isinstance(v, str) or not v.strip() for v in mapping.values())
+                or len(set(mapping.values())) != len(mapping)):
+            raise ValueError("Incomplete or ambiguous imported key map. Build a new packet.")
+
+
+def _recorded_report(fresh, raw):
+    """Allow only recorded timing metadata to vary; every other field must reproduce."""
+    recorded = strict_json(raw, "report.json")
+    if not isinstance(recorded, dict):
+        raise ValueError("Invalid report. Build a new packet.")
+    # Generation time and run duration are observations, not replayable evidence.
+    def duration(value):
+        if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
+            raise ValueError("Invalid recorded timing. Build a new packet.")
+        return value
+    timestamp = recorded.get("generated_at")
+    try:
+        if not isinstance(timestamp, str) or datetime.fromisoformat(timestamp).tzinfo is None:
+            raise ValueError()
+    except ValueError:
+        raise ValueError("Invalid report generation time. Build a new packet.") from None
+    fresh["generated_at"] = timestamp
+    fresh["elapsed_seconds"] = duration(recorded.get("elapsed_seconds"))
+    evidence = recorded.get("evidence")
+    if not isinstance(evidence, list) or len(evidence) != len(fresh["evidence"]):
+        raise ValueError("Report evidence differs from replay. Build a new packet.")
+    for expected, observed in zip(fresh["evidence"], evidence):
+        if not isinstance(observed, dict):
+            raise ValueError("Invalid report evidence. Build a new packet.")
+        if "elapsed_ms" in expected:
+            expected["elapsed_ms"] = duration(observed.get("elapsed_ms"))
+    return fresh
+
+
+def sign_off(folder, *, reviewer, decision, minutes, manual_minutes=None, note="", now=None, manifest_sha256=None):
     """Record a person's decision, but only on a packet that still checks out."""
     folder = Path(folder)
     target = folder / "sign_off.json"
@@ -254,19 +309,47 @@ def sign_off(folder, *, reviewer, decision, minutes, manual_minutes=None, note="
             raise ValueError("Minutes must be a positive number that someone measured.")
     manifest_raw = (folder / "manifest.json").read_bytes()
     manifest = strict_json(manifest_raw, "manifest.json")
+    if manifest_sha256 is not None and _sha(manifest_raw) != manifest_sha256:
+        raise ValueError("Manifest does not match the independently recorded digest. Build a new packet.")
+    if (not isinstance(manifest, dict) or set(manifest) != {"packet_version", "decision", "why", "files"}
+            or type(manifest["packet_version"]) is not int or manifest["packet_version"] != 1
+            or not isinstance(manifest["files"], dict)):
+        raise ValueError("Invalid packet manifest. Build a new packet.")
+    names = set(manifest["files"])
+    if (not {"incident.json", "review.md"} <= names
+            or not names <= {"incident.json", "review.md", "report.json", "report.md",
+                             "audit.json", "affected_rows.csv", "keys.json"}
+            or {p.name for p in folder.iterdir()} != names | {"manifest.json"}):
+        raise ValueError("Packet artifact set is incomplete or unexpected. Build a new packet.")
+    observed = {}
     for name, digest in manifest["files"].items():
         path = folder / name
-        if Path(name).name != name or not path.is_file() or _sha(path.read_bytes()) != digest:
+        if not path.is_file() or path.is_symlink():
             raise ValueError(f"{name} changed or is missing since the packet was built. Build a new packet.")
-    fresh = decide(load_bundle((folder / "incident.json").read_bytes()))
+        observed[name] = path.read_bytes()
+        if _sha(observed[name]) != digest:
+            raise ValueError(f"{name} changed or is missing since the packet was built. Build a new packet.")
+    incident = load_bundle(observed["incident.json"])
+    keys = strict_json(observed["keys.json"], "keys.json") if "keys.json" in observed else None
+    _validate_keys(incident, keys)
+    fresh = decide(incident)
     if (fresh["decision"], fresh["why"]) != (manifest["decision"], manifest["why"]):
         raise ValueError("Re-checking the incident gives a different decision than the packet. Build a new packet.")
+    if fresh["report"]:
+        if "report.json" not in observed:
+            raise ValueError("Packet report missing. Build a new packet.")
+        fresh["report"] = _recorded_report(fresh["report"], observed["report.json"])
+    expected = _packet_files(incident, fresh, json.dumps(bundle_dict(incident), indent=2).encode("utf-8"), keys)
+    if observed != expected:
+        raise ValueError("Packet evidence differs from reproduced artifacts. Build a new packet.")
     allowed = SIGN_OFF_CHOICES[fresh["decision"]]
     if decision not in allowed:
         raise ValueError(f"A packet that says {fresh['decision']} can be signed as: {', '.join(allowed)}.")
     record = {"reviewer": reviewer.strip(), "decision": decision, "packet_decision": fresh["decision"],
               "manifest_sha256": _sha(manifest_raw), "minutes": minutes, "manual_minutes": manual_minutes,
               "note": note, "signed_at": (now or datetime.now().astimezone()).isoformat(timespec="seconds"),
-              "scope": "A typed record of who decided what, tied to these files. Not a cryptographic signature."}
-    target.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+              "scope": "A typed decision on reproduced supplied evidence, not source authenticity or a cryptographic signature.",
+              "independently_pinned_manifest": manifest_sha256 is not None}
+    with target.open("x", encoding="utf-8") as handle:
+        handle.write(json.dumps(record, indent=2) + "\n")
     return record

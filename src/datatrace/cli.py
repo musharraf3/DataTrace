@@ -76,6 +76,7 @@ def main(argv=None):
     sign.add_argument("--minutes", type=float, required=True, help="Minutes the reviewer spent, measured.")
     sign.add_argument("--manual-minutes", type=float, help="Minutes the same question took without the packet, if measured.")
     sign.add_argument("--note", default="")
+    sign.add_argument("--manifest-sha256", help="Digest of manifest.json recorded independently at receipt.")
     seal_cmd = commands.add_parser("blind-seal", help="Check an answers file and print its seal.")
     seal_cmd.add_argument("answers")
     blind = commands.add_parser("blind-eval", help="Decide on incidents first, then compare with sealed answers.")
@@ -124,7 +125,8 @@ def main(argv=None):
         if args.command == "sign-off":
             from .packet import sign_off
             print(json.dumps(sign_off(args.folder, reviewer=args.reviewer, decision=args.decision, minutes=args.minutes,
-                                      manual_minutes=args.manual_minutes, note=args.note), indent=2))
+                                      manual_minutes=args.manual_minutes, note=args.note,
+                                      manifest_sha256=args.manifest_sha256), indent=2))
             return
         if args.command == "blind-seal":
             from .blind import seal

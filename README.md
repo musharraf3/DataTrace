@@ -69,7 +69,7 @@ The decision is one of three words. `HOLD`: at least one row is wrong, even when
 python -m datatrace sign-off artifacts/replay --reviewer "Your name" --decision accept-correction --minutes 6
 ```
 
-It re-checks the folder first and refuses if any file changed, if the packet is already signed, or if the choice does not fit (an `UNKNOWN` packet cannot be accepted). `--manual-minutes` holds the time the same question took by hand, when someone measured it. This repository has no such measurement yet, so it claims no time saving. The record is typed text tied to file hashes, not a cryptographic signature.
+It re-checks the complete artifact set and reproduces the supplied incident's deterministic evidence before recording any decision. It refuses missing or unexpected artifacts, inconsistent evidence, a packet already signed, or a choice that does not fit (an `UNKNOWN` packet cannot be accepted). The replay validates content consistency, not authenticity of the source data or imported labels. Capture the manifest digest separately at receipt and supply it with `--manifest-sha256` to also check the originally received bytes. Timing metadata is recorded rather than reproduced; a different source/runtime requires a new packet. `--manual-minutes` holds the time the same question took by hand, when someone measured it. This repository has no such measurement yet, so it claims no time saving. The record is typed text tied to file hashes, not a cryptographic signature.
 
 ### Use exports as they come
 
