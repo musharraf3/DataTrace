@@ -1,0 +1,30 @@
+{
+  "mapping_version": 1,
+  "domain": "healthcare",
+  "description": "Paid claims for October rose after the plan breakdown was added to the report.",
+  "contract": {
+    "name": "Paid October claims",
+    "start": "2026-10-01",
+    "end_exclusive": "2026-11-01",
+    "status": "paid",
+    "refund_policy": "include"
+  },
+  "previous_sql": "SELECT claim_id, paid_cents FROM claims WHERE status = 'paid' AND service_date >= '2026-10-01' AND service_date < '2026-11-01'",
+  "current_sql": "SELECT claim_id, paid_cents FROM claims JOIN eligibility USING (member_id) WHERE status = 'paid' AND service_date >= '2026-10-01' AND service_date < '2026-11-01'",
+  "fact": {
+    "columns": {
+      "claim_id": "CLM_NBR",
+      "member_id": "MBR_KEY",
+      "service_date": "SVC_DT",
+      "status": "CLM_STAT",
+      "kind": "ADJ_CD",
+      "paid_cents": "PAID_AMT"
+    },
+    "key_type": "text",
+    "date_format": "%m/%d/%Y",
+    "amount_unit": "dollars",
+    "status": {"P": "paid", "S": "pending", "D": "denied"},
+    "kind": {"O": "claim", "V": "reversal"}
+  },
+  "dim": {"columns": {"member_id": "MBR_KEY", "plan": "PLAN_CD"}}
+}

@@ -1,0 +1,155 @@
+{
+  "author": "Claude (coding agent)",
+  "independent": false,
+  "how_written": "Written after reading the checker, so this is a practice set and a template, not blind evidence.",
+  "answers_sha256": "bb5a1d732d3fdf93a85ee00a203fc4901fdfa4a10bd9cc02bd5a7771d014662e",
+  "seal_checked": false,
+  "cases": [
+    {
+      "case": "clean_refund_drop",
+      "answer": {
+        "decision": "MATCHES",
+        "correct_total_cents": 40000,
+        "affected_items": 0
+      },
+      "datatrace": {
+        "decision": "MATCHES",
+        "correct_total_cents": 40000,
+        "affected_items": 0
+      },
+      "old_query": {
+        "decision": "MATCHES",
+        "correct_total_cents": 40000,
+        "affected_items": null
+      },
+      "datatrace_right": true,
+      "old_query_right": true
+    },
+    {
+      "case": "clean_rewritten_query",
+      "answer": {
+        "decision": "MATCHES",
+        "correct_total_cents": 135000,
+        "affected_items": 0
+      },
+      "datatrace": {
+        "decision": "MATCHES",
+        "correct_total_cents": 135000,
+        "affected_items": 0
+      },
+      "old_query": {
+        "decision": "MATCHES",
+        "correct_total_cents": 135000,
+        "affected_items": null
+      },
+      "datatrace_right": true,
+      "old_query_right": true
+    },
+    {
+      "case": "denied_claims_counted",
+      "answer": {
+        "decision": "HOLD",
+        "correct_total_cents": 46000,
+        "affected_items": 1
+      },
+      "datatrace": {
+        "decision": "HOLD",
+        "correct_total_cents": 46000,
+        "affected_items": 1
+      },
+      "old_query": {
+        "decision": "HOLD",
+        "correct_total_cents": 46000,
+        "affected_items": null
+      },
+      "datatrace_right": true,
+      "old_query_right": true
+    },
+    {
+      "case": "errors_that_cancel",
+      "answer": {
+        "decision": "HOLD",
+        "correct_total_cents": 37000,
+        "affected_items": 2
+      },
+      "datatrace": {
+        "decision": "HOLD",
+        "correct_total_cents": 37000,
+        "affected_items": 2
+      },
+      "old_query": {
+        "decision": "MATCHES",
+        "correct_total_cents": 37000,
+        "affected_items": null
+      },
+      "datatrace_right": true,
+      "old_query_right": false
+    },
+    {
+      "case": "old_report_was_wrong",
+      "answer": {
+        "decision": "MATCHES",
+        "correct_total_cents": 136000,
+        "affected_items": 0
+      },
+      "datatrace": {
+        "decision": "MATCHES",
+        "correct_total_cents": 136000,
+        "affected_items": 0
+      },
+      "old_query": {
+        "decision": "MATCHES",
+        "correct_total_cents": 136000,
+        "affected_items": null
+      },
+      "datatrace_right": true,
+      "old_query_right": true
+    },
+    {
+      "case": "refund_rule_missing",
+      "answer": {
+        "decision": "UNKNOWN",
+        "correct_total_cents": null,
+        "affected_items": null
+      },
+      "datatrace": {
+        "decision": "UNKNOWN",
+        "correct_total_cents": null,
+        "affected_items": null
+      },
+      "old_query": {
+        "decision": "HOLD",
+        "correct_total_cents": 80000,
+        "affected_items": null
+      },
+      "datatrace_right": true,
+      "old_query_right": false
+    },
+    {
+      "case": "same_mistake_in_both_queries",
+      "answer": {
+        "decision": "HOLD",
+        "correct_total_cents": 14000,
+        "affected_items": 1
+      },
+      "datatrace": {
+        "decision": "HOLD",
+        "correct_total_cents": 14000,
+        "affected_items": 1
+      },
+      "old_query": {
+        "decision": "MATCHES",
+        "correct_total_cents": 40000,
+        "affected_items": null
+      },
+      "datatrace_right": true,
+      "old_query_right": false
+    }
+  ],
+  "datatrace_right": 7,
+  "old_query_right": 4,
+  "total": 7,
+  "clean_cases": 3,
+  "datatrace_false_holds": 0,
+  "old_query_false_holds": 0
+}

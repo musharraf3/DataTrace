@@ -166,9 +166,21 @@ def offline_walkthrough(incident):
                 correction = canonical_sql(incident.contract, session.domain)
                 validation = session.verify(correction)
             else:
-                classification = "genuine_change"
-                summary = "The current calculation matches the metric contract. Preserve the legitimate data-driven movement."
                 correction = None
+                # Compare rows, not totals: two errors that cancel out are still errors.
+                previous_ok = session.metric_rows[("previous", "previous")] == session._contract_rows("previous")
+                if previous_ok:
+                    classification = "genuine_change"
+                    summary = "The current calculation matches the metric contract. Preserve the legitimate data-driven movement."
+                else:
+                    # The jump is (at least partly) an old mistake being fixed. Calling
+                    # it growth would be the same wrong answer in the other direction.
+                    classification = "mixed_change" if data_changed else "calculation_defect"
+                    summary = ("The current calculation matches the metric contract, but the previous report did not. "
+                               "Part of the movement is the earlier error being corrected, not new activity."
+                               if data_changed else
+                               "The current calculation matches the metric contract. The movement is an earlier "
+                               "reporting error being corrected, not new activity. Restate the previous figure.")
         report = {"mode": "offline_scripted", "classification": classification, "summary": summary,
                 "replay": replay, "reconciliation": reconciliation, "evidence": session.evidence, "correction_sql": correction,
                 "validation": validation, "usage": {},

@@ -7,7 +7,7 @@ from pathlib import Path
 
 from .audit import audit_report
 from .cases import make_case
-from .inputs import bundle_dict, load_bundle
+from .inputs import bundle_dict, load_bundle, strict_json
 from .investigator import Investigation, offline_walkthrough
 from .meta import MetaAPIError, investigate_meta, investigate_baseline
 from .reporting import markdown_report
@@ -26,7 +26,7 @@ def _print_event(event):
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="datatrace")
     commands = parser.add_subparsers(dest="command", required=True)
-    handoff = commands.add_parser("reviewer-handoff", help="Build the offline synthetic buyer review packet.")
+    handoff = commands.add_parser("reviewer-handoff", help="Build the offline synthetic review packet.")
     handoff.add_argument("--output-dir", default="artifacts/handoff")
     sample = commands.add_parser("sample", help="Create a reusable incident input template.")
     sample.add_argument("--family", choices=["duplicate_join", "dropped_records", "date_filter", "growth", "ambiguous"], default="duplicate_join")
@@ -60,11 +60,88 @@ def main(argv=None):
     audit = commands.add_parser("audit-report", help="Reproduce numerical evidence in an exported report without a model.")
     audit.add_argument("incident")
     audit.add_argument("report")
+    imp = commands.add_parser("import", help="Build an incident from your own table exports and a mapping file.")
+    imp.add_argument("mapping")
+    for snapshot in ["previous", "current"]:
+        for table in ["fact", "dim"]:
+            imp.add_argument(f"--{snapshot}-{table}", required=True, metavar="CSV")
+    imp.add_argument("--output-dir", required=True)
+    rep = commands.add_parser("replay", help="Wrong report, affected rows, corrected query and decision, in one folder.")
+    rep.add_argument("incident", nargs="?", help="Incident JSON, or a folder written by import. Default: the bundled claims incident.")
+    rep.add_argument("--output-dir", default="artifacts/replay")
+    sign = commands.add_parser("sign-off", help="Record a person's decision on a replay folder that still checks out.")
+    sign.add_argument("folder")
+    sign.add_argument("--reviewer", required=True)
+    sign.add_argument("--decision", required=True)
+    sign.add_argument("--minutes", type=float, required=True, help="Minutes the reviewer spent, measured.")
+    sign.add_argument("--manual-minutes", type=float, help="Minutes the same question took without the packet, if measured.")
+    sign.add_argument("--note", default="")
+    sign.add_argument("--manifest-sha256", help="Digest of manifest.json recorded independently at receipt.")
+    seal_cmd = commands.add_parser("blind-seal", help="Check an answers file and print its seal.")
+    seal_cmd.add_argument("answers")
+    blind = commands.add_parser("blind-eval", help="Decide on incidents first, then compare with sealed answers.")
+    blind.add_argument("folder")
+    blind.add_argument("--answers", required=True)
+    blind.add_argument("--seal", help="The SHA-256 the author gave before handing over the answers.")
+    blind.add_argument("--output", help="Write a Markdown table here (and JSON beside it).")
     args = parser.parse_args(argv)
     try:
         if args.command == "reviewer-handoff":
             from .handoff import generate_handoff
             print(f"Created {generate_handoff(args.output_dir)}")
+            return
+        if args.command == "import":
+            from .extract import build_incident
+            incident, receipt, keys = build_incident(
+                Path(args.mapping).read_bytes(),
+                {name: {table: Path(getattr(args, f"{name}_{table}")).read_bytes() for table in ["fact", "dim"]}
+                 for name in ["previous", "current"]})
+            destination = Path(args.output_dir)
+            if destination.exists():
+                raise ValueError("Choose a new output directory; existing imports are not overwritten.")
+            destination.mkdir(parents=True)
+            (destination / "incident.json").write_text(json.dumps(bundle_dict(incident), indent=2), encoding="utf-8")
+            (destination / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
+            if keys:
+                (destination / "keys.json").write_text(json.dumps(keys, indent=2), encoding="utf-8")
+            print(json.dumps(receipt["files"], indent=2))
+            print(f"Created {destination / 'incident.json'}")
+            return
+        if args.command == "replay":
+            from .packet import build_packet
+            keys = None
+            if args.incident is None:
+                from .healthcare import make_claims_case
+                incident = make_claims_case()
+            else:
+                path = Path(args.incident)
+                if path.is_dir():
+                    key_file, path = path / "keys.json", path / "incident.json"
+                    keys = strict_json(key_file.read_bytes(), "keys.json") if key_file.exists() else None
+                incident = load_bundle(path.read_bytes())
+            manifest = build_packet(incident, args.output_dir, keys)
+            print(f"{manifest['decision']}: {manifest['why']}\nRead {Path(args.output_dir) / 'review.md'}")
+            return
+        if args.command == "sign-off":
+            from .packet import sign_off
+            print(json.dumps(sign_off(args.folder, reviewer=args.reviewer, decision=args.decision, minutes=args.minutes,
+                                      manual_minutes=args.manual_minutes, note=args.note,
+                                      manifest_sha256=args.manifest_sha256), indent=2))
+            return
+        if args.command == "blind-seal":
+            from .blind import seal
+            print(seal(Path(args.answers).read_bytes()))
+            return
+        if args.command == "blind-eval":
+            from .blind import dump, markdown, run_blind
+            result = run_blind(args.folder, Path(args.answers).read_bytes(), args.seal)
+            print(markdown(result), end="")
+            if args.output:
+                Path(args.output).parent.mkdir(parents=True, exist_ok=True)
+                Path(args.output).write_text(markdown(result), encoding="utf-8")
+                Path(args.output).with_suffix(".json").write_text(dump(result), encoding="utf-8")
+            if result["datatrace_right"] != result["total"]:
+                raise SystemExit(1)
             return
         if args.command == "sample":
             destination = Path(args.output)
@@ -75,7 +152,7 @@ def main(argv=None):
             return
         if args.command == "warehouse-check":
             from .warehouse import parse_sources, render, time_travel
-            spec = json.loads(Path(args.incident).read_text(encoding="utf-8"))
+            spec = strict_json(Path(args.incident).read_text(encoding="utf-8"), "Incident JSON")
             sources = parse_sources(args.source)
             previous = parse_sources(args.previous_source) or None
             if args.previous_at:

@@ -1,0 +1,100 @@
+{
+ "format_version": 1,
+ "domain": "revenue",
+ "description": "October revenue halved between refreshes.",
+ "contract": {
+  "name": "Net October revenue",
+  "start": "2026-10-01",
+  "end_exclusive": "2026-11-01",
+  "status": "paid",
+  "refund_policy": "include"
+ },
+ "snapshots": {
+  "previous": {
+   "orders": [
+    [
+     51,
+     1,
+     "2026-10-04",
+     "paid",
+     "sale",
+     40000
+    ],
+    [
+     52,
+     2,
+     "2026-10-14",
+     "paid",
+     "sale",
+     40000
+    ]
+   ],
+   "customers": [
+    [
+     1,
+     "West"
+    ],
+    [
+     2,
+     "East"
+    ],
+    [
+     3,
+     "North"
+    ],
+    [
+     4,
+     "South"
+    ]
+   ]
+  },
+  "current": {
+   "orders": [
+    [
+     51,
+     1,
+     "2026-10-04",
+     "paid",
+     "sale",
+     40000
+    ],
+    [
+     52,
+     2,
+     "2026-10-14",
+     "paid",
+     "sale",
+     40000
+    ],
+    [
+     53,
+     2,
+     "2026-10-20",
+     "paid",
+     "refund",
+     -40000
+    ]
+   ],
+   "customers": [
+    [
+     1,
+     "West"
+    ],
+    [
+     2,
+     "East"
+    ],
+    [
+     3,
+     "North"
+    ],
+    [
+     4,
+     "South"
+    ]
+   ]
+  }
+ },
+ "previous_sql": "SELECT order_id, revenue_cents FROM orders WHERE status = 'paid' AND order_date >= '2026-10-01' AND order_date < '2026-11-01'",
+ "current_sql": "SELECT order_id, revenue_cents FROM orders WHERE status = 'paid' AND order_date >= '2026-10-01' AND order_date < '2026-11-01'"
+}

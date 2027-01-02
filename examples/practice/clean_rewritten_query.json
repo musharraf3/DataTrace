@@ -1,0 +1,108 @@
+{
+ "format_version": 1,
+ "domain": "healthcare",
+ "description": "The query was rewritten and paid claims rose by a third.",
+ "contract": {
+  "name": "Paid October claims",
+  "start": "2026-10-01",
+  "end_exclusive": "2026-11-01",
+  "status": "paid",
+  "refund_policy": "exclude"
+ },
+ "snapshots": {
+  "previous": {
+   "orders": [
+    [
+     21,
+     1,
+     "2026-10-02",
+     "paid",
+     "sale",
+     30000
+    ],
+    [
+     22,
+     2,
+     "2026-10-11",
+     "paid",
+     "sale",
+     45000
+    ]
+   ],
+   "customers": [
+    [
+     1,
+     "Gold"
+    ],
+    [
+     2,
+     "Silver"
+    ],
+    [
+     3,
+     "Gold"
+    ],
+    [
+     4,
+     "Bronze"
+    ]
+   ]
+  },
+  "current": {
+   "orders": [
+    [
+     21,
+     1,
+     "2026-10-02",
+     "paid",
+     "sale",
+     30000
+    ],
+    [
+     22,
+     2,
+     "2026-10-11",
+     "paid",
+     "sale",
+     45000
+    ],
+    [
+     24,
+     3,
+     "2026-10-25",
+     "paid",
+     "sale",
+     52000
+    ],
+    [
+     25,
+     4,
+     "2026-10-30",
+     "paid",
+     "sale",
+     8000
+    ]
+   ],
+   "customers": [
+    [
+     1,
+     "Gold"
+    ],
+    [
+     2,
+     "Silver"
+    ],
+    [
+     3,
+     "Gold"
+    ],
+    [
+     4,
+     "Bronze"
+    ]
+   ]
+  }
+ },
+ "previous_sql": "SELECT claim_id, paid_cents FROM claims WHERE status = 'paid' AND service_date >= '2026-10-01' AND service_date < '2026-11-01'",
+ "current_sql": "SELECT c.claim_id, c.paid_cents FROM (SELECT * FROM claims WHERE service_date BETWEEN '2026-10-01' AND '2026-10-31') c LEFT JOIN eligibility e ON e.member_id = c.member_id WHERE c.status IN ('paid')"
+}
